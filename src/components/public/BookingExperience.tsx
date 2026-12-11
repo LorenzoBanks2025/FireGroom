@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { THEMES } from '../../lib/themes.ts';
+import BookingStepper, { type BookingStep } from './BookingStepper.tsx';
 import {
   buildCalendarSyncLinks,
   calculateMultiDogBookingTotals,
@@ -18,6 +19,7 @@ import {
   formatCurrencyCents,
   formatTimeDisplay,
   getServicePriceForSize,
+  getZonedNow,
 } from '../../lib/booking-logic.ts';
 import type {
   BookingRecord,
@@ -25,7 +27,7 @@ import type {
   PaymentGatewayId,
   RecurrenceCadence,
   ServiceItem,
-  SiteSettingsData,
+  PublicSiteSettings,
 } from '../../lib/types.ts';
 
 interface PublicGateway {
@@ -36,7 +38,7 @@ interface PublicGateway {
 }
 
 interface BookingExperienceProps {
-  settings: SiteSettingsData;
+  settings: PublicSiteSettings;
   services: ServiceItem[];
   publicGateways: PublicGateway[];
   initialTab?: string;
@@ -56,18 +58,26 @@ interface DogDraft {
   addonIds: number[];
 }
 
-function getDefaultOpenDate(settings: SiteSettingsData): string {
-  const today = new Date();
+const BOOKING_STEPS: readonly BookingStep[] = [
+  { id: 'dogs', label: 'Dogs & packages', hint: 'Who is coming in' },
+  { id: 'time', label: 'Date & time', hint: 'Pick a start time' },
+  { id: 'contact', label: 'Contact & payment', hint: 'How we reach you' },
+  { id: 'review', label: 'Review', hint: 'Confirm the visit' },
+];
+
+function getDefaultOpenDate(settings: PublicSiteSettings): string {
+  // Use the studio's own calendar day, not the server's UTC day.
+  const todayStr = getZonedNow(settings.timezone).date;
   for (let i = 1; i <= 14; i++) {
-    const candidate = new Date(today);
-    candidate.setUTCDate(today.getUTCDate() + i);
+    const candidate = new Date(`${todayStr}T12:00:00Z`);
+    candidate.setUTCDate(candidate.getUTCDate() + i);
     const day = candidate.getUTCDay();
     const hours = settings.operatingHours.find((h) => h.day === day);
     if (hours && !hours.closed) {
       return candidate.toISOString().slice(0, 10);
     }
   }
-  return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  return todayStr;
 }
 
 export default function BookingExperience({
@@ -123,6 +133,17 @@ export default function BookingExperience({
   const [appointmentTime, setAppointmentTime] = useState<string>('');
   const [recurrence, setRecurrence] = useState<RecurrenceCadence>('none');
 
+  // Closing minute for the chosen date, so the UI can dim slots that cannot fit.
+  const closingMinute = useMemo(() => {
+    const day = new Date(`${appointmentDate}T12:00:00Z`);
+    if (Number.isNaN(day.getTime())) return null;
+    const schedule = settings.operatingHours.find((h) => h.day === day.getUTCDay());
+    if (!schedule || schedule.closed) return null;
+    const [hours, minutes] = schedule.close.split(':').map(Number);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+    return hours * 60 + minutes;
+  }, [appointmentDate, settings.operatingHours]);
+
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
@@ -134,10 +155,14 @@ export default function BookingExperience({
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [step, setStep] = useState(0);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
+  const formTopRef = useRef<HTMLDivElement>(null);
   const [confirmation, setConfirmation] = useState<{
     booking: BookingRecord;
     calendarLinks: { googleUrl: string; outlookUrl: string; icsContent: string };
     notificationsDispatched: { sms: boolean; email: boolean };
+    checkoutUrl: string | null;
   } | null>(null);
 
   // Manage / Reschedule / Cancel state
@@ -158,7 +183,7 @@ export default function BookingExperience({
   // Load slots for booking date
   useEffect(() => {
     let active = true;
-    fetch(`/api/public/bootstrap?date=${encodeURIComponent(appointmentDate)}`)
+    fetch(`/api/public/slots?date=${encodeURIComponent(appointmentDate)}`)
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
@@ -190,7 +215,7 @@ export default function BookingExperience({
   useEffect(() => {
     if (tab !== 'manage' || !managedBooking) return;
     let active = true;
-    fetch(`/api/public/bootstrap?date=${encodeURIComponent(rescheduleDate)}`)
+    fetch(`/api/public/slots?date=${encodeURIComponent(rescheduleDate)}`)
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
@@ -274,8 +299,54 @@ export default function BookingExperience({
     );
   }
 
+  function validateStep(index: number): string | null {
+    if (index === 0) {
+      for (let i = 0; i < dogs.length; i++) {
+        if (!dogs[i].name.trim() || !dogs[i].breed.trim()) {
+          return `Please enter a name and breed for Dog #${i + 1}.`;
+        }
+      }
+      return null;
+    }
+    if (index === 1) {
+      if (!appointmentDate) return 'Please choose an appointment date.';
+      if (!appointmentTime) return 'Please pick an open start time.';
+      return null;
+    }
+    if (index === 2) {
+      if (!ownerName.trim() || !ownerEmail.trim() || !ownerPhone.trim()) {
+        return 'Please fill in your name, email address, and mobile phone number.';
+      }
+      return null;
+    }
+    return null;
+  }
+
+  function goToStep(next: number) {
+    const clamped = Math.max(0, Math.min(BOOKING_STEPS.length - 1, next));
+    setStepDirection(clamped >= step ? 'forward' : 'back');
+    setStep(clamped);
+    setFormError('');
+    requestAnimationFrame(() => {
+      formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
+  function handleContinue() {
+    const error = validateStep(step);
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    goToStep(step + 1);
+  }
+
   async function handleSubmitBooking(e: React.FormEvent) {
     e.preventDefault();
+    if (step < BOOKING_STEPS.length - 1) {
+      handleContinue();
+      return;
+    }
     setFormError('');
 
     if (!ownerName.trim() || !ownerEmail.trim() || !ownerPhone.trim()) {
@@ -329,6 +400,7 @@ export default function BookingExperience({
         booking: data.booking,
         calendarLinks: data.calendarLinks,
         notificationsDispatched: data.notificationsDispatched,
+        checkoutUrl: data.checkoutUrl ?? null,
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
@@ -523,7 +595,7 @@ export default function BookingExperience({
                   <p style={{ color: theme.palette.muted }}>
                     {confirmation.notificationsDispatched.sms
                       ? `SMS confirmation sent to ${confirmation.booking.clientPhone}`
-                      : 'SMS confirmation skipped'}
+                      : 'No SMS sent (SMS is off or not set up)'}
                   </p>
                   <p className="text-xs" style={{ color: theme.palette.muted }}>
                     {confirmation.booking.recurrence !== 'none'
@@ -539,9 +611,22 @@ export default function BookingExperience({
                   <p className="capitalize" style={{ color: theme.palette.muted }}>
                     {confirmation.booking.paymentGateway.replace('_', '.')}
                   </p>
-                  <p className="text-xs" style={{ color: theme.palette.muted }}>
+                  <p className="text-xs capitalize" style={{ color: theme.palette.muted }}>
                     Status: {confirmation.booking.paymentStatus}
                   </p>
+                  {confirmation.checkoutUrl ? (
+                    <a
+                      href={confirmation.checkoutUrl}
+                      className={`inline-flex items-center justify-center px-4 py-2 text-sm font-semibold text-white ${theme.geometry.buttonClass}`}
+                      style={{ backgroundColor: theme.palette.ink }}
+                    >
+                      Pay now securely
+                    </a>
+                  ) : confirmation.booking.paymentStatus !== 'paid' ? (
+                    <p className="text-xs" style={{ color: theme.palette.muted }}>
+                      Pay at the studio. The studio will mark it paid after your visit.
+                    </p>
+                  ) : null}
                 </div>
               </div>
 
@@ -640,8 +725,23 @@ export default function BookingExperience({
               className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
             >
               {/* Left Column: Multi-step controls */}
-              <div className="lg:col-span-8 space-y-8">
+              <div ref={formTopRef} className="lg:col-span-8 space-y-6 scroll-mt-24">
+                <BookingStepper
+                  steps={BOOKING_STEPS}
+                  current={step}
+                  onSelect={goToStep}
+                  theme={theme}
+                />
+
+                <div
+                  key={step}
+                  aria-live="polite"
+                  className={
+                    stepDirection === 'forward' ? 'fg-step-forward' : 'fg-step-back'
+                  }
+                >
                 {/* 1. Dogs & Packages */}
+                {step === 0 && (
                 <section
                   className={`p-6 sm:p-8 space-y-6 ${theme.geometry.cardClass}`}
                   style={{
@@ -883,8 +983,10 @@ export default function BookingExperience({
                     ))}
                   </div>
                 </section>
+                )}
 
                 {/* 2. Date, Time & Recurrence */}
+                {step === 1 && (
                 <section
                   className={`p-6 sm:p-8 space-y-6 ${theme.geometry.cardClass}`}
                   style={{
@@ -977,11 +1079,15 @@ export default function BookingExperience({
                       <div className="flex flex-wrap gap-2.5">
                         {slots.map((slot) => {
                           const selected = appointmentTime === slot.time;
+                          const [hh, mm] = slot.time.split(':').map(Number);
+                          const tooLate =
+                            closingMinute !== null &&
+                            hh * 60 + mm + totals.totalDurationMinutes > closingMinute;
                           return (
                             <button
                               key={slot.time}
                               type="button"
-                              disabled={!slot.available}
+                              disabled={!slot.available || tooLate}
                               onClick={() => setAppointmentTime(slot.time)}
                               className={`px-4 py-2 text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${theme.geometry.buttonClass}`}
                               style={{
@@ -995,7 +1101,7 @@ export default function BookingExperience({
                               }}
                             >
                               {slot.label}
-                              {!slot.available ? ' (Booked)' : ''}
+                              {!slot.available ? ' (Booked)' : tooLate ? ' (Too late)' : ''}
                             </button>
                           );
                         })}
@@ -1003,8 +1109,10 @@ export default function BookingExperience({
                     )}
                   </div>
                 </section>
+                )}
 
                 {/* 3. Owner Details & Payment Method */}
+                {step === 2 && (
                 <section
                   className={`p-6 sm:p-8 space-y-6 ${theme.geometry.cardClass}`}
                   style={{
@@ -1158,6 +1266,223 @@ export default function BookingExperience({
                     />
                   </div>
                 </section>
+                )}
+
+                {/* 4. Review & Confirm */}
+                {step === 3 && (
+                <section
+                  className={`p-6 sm:p-8 space-y-6 ${theme.geometry.cardClass}`}
+                  style={{
+                    backgroundColor: theme.palette.surface,
+                    borderColor: theme.palette.border,
+                  }}
+                >
+                  <div className="space-y-1">
+                    <h2
+                      className="text-xl font-semibold"
+                      style={{ fontFamily: theme.displayFontVar, color: theme.palette.ink }}
+                    >
+                      Review & Confirm
+                    </h2>
+                    <p className="text-sm" style={{ color: theme.palette.muted }}>
+                      Check the visit details, then confirm your appointment.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p
+                        className="text-xs font-semibold uppercase tracking-[0.14em]"
+                        style={{ color: theme.palette.muted }}
+                      >
+                        Dogs
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => goToStep(0)}
+                        className="text-xs font-semibold hover:underline"
+                        style={{ color: theme.palette.accent }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                    {dogs.map((dog, index) => {
+                      const pkg = packages.find((p) => p.id === dog.serviceId);
+                      const addonNames = dog.addonIds
+                        .map((id) => addons.find((a) => a.id === id)?.name)
+                        .filter(Boolean);
+                      return (
+                        <div
+                          key={dog.uid}
+                          className="flex items-start justify-between gap-3 pb-3 border-b"
+                          style={{ borderColor: theme.palette.border }}
+                        >
+                          <div>
+                            <p className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                              {dog.name} · {dog.breed}
+                            </p>
+                            <p className="text-xs" style={{ color: theme.palette.muted }}>
+                              {pkg?.name ?? 'Package'} · {dog.size.toUpperCase()}
+                              {addonNames.length > 0 ? ` + ${addonNames.join(', ')}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className="text-sm font-semibold tabular-nums shrink-0"
+                            style={{ color: theme.palette.ink }}
+                          >
+                            {formatCurrencyCents(
+                              totals.lineSubtotals[index] ?? 0,
+                              settings.currency,
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <p
+                          className="text-xs font-semibold uppercase tracking-[0.14em]"
+                          style={{ color: theme.palette.muted }}
+                        >
+                          Date & time
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => goToStep(1)}
+                          className="text-xs font-semibold hover:underline"
+                          style={{ color: theme.palette.accent }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                      <p className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                        {appointmentDate}
+                        {appointmentTime ? ` · ${formatTimeDisplay(appointmentTime)}` : ''}
+                      </p>
+                      <p className="text-xs" style={{ color: theme.palette.muted }}>
+                        {recurrence === 'none'
+                          ? 'One-time appointment'
+                          : `Repeats ${recurrence.replace(/_/g, ' ')}`}{' '}
+                        · {totals.totalDurationMinutes} min
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <p
+                          className="text-xs font-semibold uppercase tracking-[0.14em]"
+                          style={{ color: theme.palette.muted }}
+                        >
+                          Contact
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => goToStep(2)}
+                          className="text-xs font-semibold hover:underline"
+                          style={{ color: theme.palette.accent }}
+                        >
+                          Edit
+                        </button>
+                      </div>
+                      <p className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                        {ownerName}
+                      </p>
+                      <p className="text-xs" style={{ color: theme.palette.muted }}>
+                        {ownerEmail} · {ownerPhone}
+                      </p>
+                      <p className="text-xs" style={{ color: theme.palette.muted }}>
+                        {smsOptIn
+                          ? 'SMS confirmation and reminder on'
+                          : 'SMS updates off'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p
+                      className="text-xs font-semibold uppercase tracking-[0.14em]"
+                      style={{ color: theme.palette.muted }}
+                    >
+                      Payment
+                    </p>
+                    <p className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                      {publicGateways.find((g) => g.id === paymentGateway)?.label ??
+                        'Pay at the studio'}
+                    </p>
+                    {notes.trim() && (
+                      <p className="text-xs" style={{ color: theme.palette.muted }}>
+                        Notes: {notes.trim()}
+                      </p>
+                    )}
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between gap-4 pt-4 border-t"
+                    style={{ borderColor: theme.palette.border }}
+                  >
+                    <span className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                      Total estimate
+                    </span>
+                    <span
+                      className="text-lg font-bold tabular-nums"
+                      style={{ color: theme.palette.ink }}
+                    >
+                      {formatCurrencyCents(totals.finalTotalCents, settings.currency)}
+                    </span>
+                  </div>
+                </section>
+                )}
+
+                {formError && (
+                  <p role="alert" className="text-sm font-medium text-red-600">
+                    {formError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goToStep(step - 1)}
+                    disabled={step === 0}
+                    className={`px-4 py-2.5 text-sm font-semibold border whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${theme.geometry.buttonClass}`}
+                    style={{
+                      borderColor: theme.palette.border,
+                      color: theme.palette.ink,
+                    }}
+                  >
+                    Back
+                  </button>
+
+                  {step < BOOKING_STEPS.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={handleContinue}
+                      className={`px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 ${theme.geometry.buttonClass}`}
+                      style={{
+                        backgroundColor: theme.palette.accent,
+                        color: theme.palette.accentInk,
+                      }}
+                    >
+                      Continue
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className={`px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 ${theme.geometry.buttonClass}`}
+                      style={{
+                        backgroundColor: theme.palette.accent,
+                        color: theme.palette.accentInk,
+                      }}
+                    >
+                      {submitting ? 'Confirming Appointment...' : 'Confirm & Book Appointment'}
+                    </button>
+                  )}
+                </div>
+                </div>
               </div>
 
               {/* Right Column: Live Summary */}
@@ -1228,24 +1553,6 @@ export default function BookingExperience({
                     </span>
                   </div>
                 </div>
-
-                {formError && (
-                  <p role="alert" className="text-xs font-medium text-red-600">
-                    {formError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className={`w-full py-3.5 px-5 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50 ${theme.geometry.buttonClass}`}
-                  style={{
-                    backgroundColor: theme.palette.accent,
-                    color: theme.palette.accentInk,
-                  }}
-                >
-                  {submitting ? 'Confirming Appointment...' : 'Confirm & Book Appointment'}
-                </button>
 
                 <p className="text-xs leading-relaxed" style={{ color: theme.palette.muted }}>
                   Free online rescheduling or cancellation up to {settings.cancellationWindowHours}{' '}

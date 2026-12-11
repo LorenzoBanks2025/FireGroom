@@ -4,9 +4,14 @@ import {
   buildCalendarSyncLinks,
   calculateMultiDogBookingTotals,
   computeNextRecurrenceDate,
+  fitsBeforeClose,
   formatCurrencyCents,
   generateAvailableTimeSlots,
+  getZonedNow,
+  hoursUntilAppointment,
+  isBookableStart,
   renderTemplateString,
+  timesOverlap,
 } from './booking-logic';
 import type { OperatingDay, ServiceItem } from './types';
 
@@ -134,4 +139,48 @@ test('template rendering, currency formatting, and calendar links', () => {
   assert.ok(links.googleUrl.includes('calendar.google.com'));
   assert.ok(links.outlookUrl.includes('outlook.live.com'));
   assert.ok(links.icsContent.includes('BEGIN:VCALENDAR'));
+});
+
+test('overlap detection covers shared time windows', () => {
+  assert.equal(timesOverlap('09:00', 60, '09:30', 60), true);
+  assert.equal(timesOverlap('09:00', 60, '10:00', 60), false);
+  assert.equal(timesOverlap('09:00', 90, '10:00', 60), true);
+});
+
+test('studio clock and lead time use the studio calendar day', () => {
+  const now = getZonedNow('UTC', new Date('2026-12-13T18:45:00Z'));
+  assert.equal(now.date, '2026-12-13');
+  assert.equal(now.minutes, 18 * 60 + 45);
+
+  const morning = { date: '2026-12-13', minutes: 10 * 60 };
+  assert.equal(hoursUntilAppointment('2026-12-14', '10:00', morning), 24);
+  assert.equal(hoursUntilAppointment('2026-12-13', '09:00', morning), -1);
+});
+
+test('slots hide started times and overlapping appointments', () => {
+  const started = generateAvailableTimeSlots('2026-12-14', mockHours, 60, [], {
+    blockedBeforeMinutes: 10 * 60,
+  });
+  assert.equal(started[0].available, false);
+  assert.equal(started[1].available, true);
+
+  const overlapped = generateAvailableTimeSlots('2026-12-14', mockHours, 60, [], {
+    bookedRanges: [{ time: '09:30', durationMinutes: 60 }],
+  });
+  assert.equal(overlapped[0].available, false);
+  assert.equal(overlapped[1].available, false);
+  assert.equal(overlapped[2].available, true);
+});
+
+test('bookable starts must sit inside opening hours', () => {
+  assert.equal(isBookableStart('2026-12-14', '10:00', mockHours, 60), true);
+  assert.equal(isBookableStart('2026-12-14', '12:30', mockHours, 60), false);
+  assert.equal(isBookableStart('2026-12-13', '10:00', mockHours, 60), false);
+});
+
+test('a visit must end before closing time', () => {
+  assert.equal(fitsBeforeClose('2026-12-14', '09:00', 120, mockHours), true);
+  assert.equal(fitsBeforeClose('2026-12-14', '11:00', 90, mockHours), false);
+  assert.equal(fitsBeforeClose('2026-12-14', '08:00', 60, mockHours), false);
+  assert.equal(fitsBeforeClose('2026-12-13', '10:00', 60, mockHours), false);
 });

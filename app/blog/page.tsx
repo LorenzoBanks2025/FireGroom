@@ -2,7 +2,8 @@ import PublicShell from '../../src/components/public/PublicShell.tsx';
 import { BlogIndexView } from '../../src/components/public/BlogViews.tsx';
 import { getPublicSiteBundle } from '../../src/lib/public-data.ts';
 
-export const dynamic = 'force-dynamic';
+// Cached in the data layer; rebuilt on admin publish.
+export const revalidate = 300;
 
 export default async function BlogPage() {
   const { settings, posts } = await getPublicSiteBundle();

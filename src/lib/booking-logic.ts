@@ -79,13 +79,22 @@ export function calculateMultiDogBookingTotals(
   };
 }
 
+const currencyFormatters = new Map<string, Intl.NumberFormat>();
+
 export function formatCurrencyCents(cents: number, currency = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
+  const whole = cents % 100 === 0;
+  const key = `${currency}:${whole ? 0 : 2}`;
+  let formatter = currencyFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: whole ? 0 : 2,
+      maximumFractionDigits: 2,
+    });
+    currencyFormatters.set(key, formatter);
+  }
+  return formatter.format(cents / 100);
 }
 
 export function parseTimeToMinutes(hhmm: string): number {
@@ -111,11 +120,108 @@ export function formatTimeDisplay(hhmm: string): string {
   return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+/** Today's date and minute-of-day inside the studio time zone. */
+export function getZonedNow(
+  timeZone: string,
+  when: Date = new Date(),
+): { date: string; minutes: number } {
+  const format = (tz?: string) =>
+    new Intl.DateTimeFormat('en-CA', {
+      ...(tz ? { timeZone: tz } : {}),
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(when);
+
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format(timeZone);
+  } catch {
+    parts = format();
+  }
+  const value = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  // Some locales report midnight as 24.
+  const hour = Number(value('hour')) % 24;
+  return {
+    date: `${value('year')}-${value('month')}-${value('day')}`,
+    minutes: hour * 60 + Number(value('minute')),
+  };
+}
+
+/** True when two appointments overlap, using their start time and duration. */
+export function timesOverlap(
+  startA: string,
+  durationA: number,
+  startB: string,
+  durationB: number,
+): boolean {
+  const a = parseTimeToMinutes(startA);
+  const b = parseTimeToMinutes(startB);
+  return a < b + Math.max(durationB, 1) && b < a + Math.max(durationA, 1);
+}
+
+/** Hours from now until an appointment, comparing studio-local dates. */
+export function hoursUntilAppointment(
+  dateStr: string,
+  timeStr: string,
+  now: { date: string; minutes: number },
+): number {
+  const dayMs = 86400000;
+  const apptDay = Date.parse(`${dateStr}T00:00:00Z`);
+  const todayDay = Date.parse(`${now.date}T00:00:00Z`);
+  if (Number.isNaN(apptDay) || Number.isNaN(todayDay)) return 0;
+  const dayDiff = (apptDay - todayDay) / dayMs;
+  return dayDiff * 24 + (parseTimeToMinutes(timeStr) - now.minutes) / 60;
+}
+
+/** True when the whole visit ends before the studio closes. */
+export function fitsBeforeClose(
+  dateStr: string,
+  timeStr: string,
+  durationMinutes: number,
+  operatingHours: OperatingDay[],
+): boolean {
+  const parsed = new Date(`${dateStr}T12:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const schedule = operatingHours.find((d) => d.day === parsed.getUTCDay());
+  if (!schedule || schedule.closed) return false;
+  const start = parseTimeToMinutes(timeStr);
+  const open = parseTimeToMinutes(schedule.open);
+  const close = parseTimeToMinutes(schedule.close);
+  return start >= open && start + Math.max(durationMinutes, 0) <= close;
+}
+
+/** True when the studio is open and starts a slot at this exact time. */
+export function isBookableStart(
+  dateStr: string,
+  timeStr: string,
+  operatingHours: OperatingDay[],
+  intervalMinutes: number,
+): boolean {
+  return generateAvailableTimeSlots(
+    dateStr,
+    operatingHours,
+    intervalMinutes,
+    [],
+  ).some((slot) => slot.time === timeStr);
+}
+
+export interface SlotOptions {
+  /** Existing bookings with their full duration, used for overlap checks. */
+  bookedRanges?: Array<{ time: string; durationMinutes: number }>;
+  /** Hide slots that already started (only used for today). */
+  blockedBeforeMinutes?: number;
+}
+
 export function generateAvailableTimeSlots(
   dateStr: string,
   operatingHours: OperatingDay[],
   intervalMinutes: number,
   bookedTimes: string[],
+  options: SlotOptions = {},
 ): Array<{ time: string; label: string; available: boolean }> {
   const parsed = new Date(`${dateStr}T12:00:00Z`);
   if (Number.isNaN(parsed.getTime())) return [];
@@ -127,14 +233,20 @@ export function generateAvailableTimeSlots(
   const endMin = parseTimeToMinutes(schedule.close);
   const step = Math.max(30, intervalMinutes || 60);
   const bookedSet = new Set(bookedTimes);
+  const ranges = options.bookedRanges ?? [];
+  const blockedBefore = options.blockedBeforeMinutes;
 
   const slots: Array<{ time: string; label: string; available: boolean }> = [];
   for (let m = startMin; m + step <= endMin; m += step) {
     const hhmm = formatMinutesToHHMM(m);
+    const overlapsBooking =
+      bookedSet.has(hhmm) ||
+      ranges.some((r) => timesOverlap(hhmm, step, r.time, r.durationMinutes));
+    const alreadyStarted = blockedBefore !== undefined && m < blockedBefore;
     slots.push({
       time: hhmm,
       label: formatTimeDisplay(hhmm),
-      available: !bookedSet.has(hhmm),
+      available: !overlapsBooking && !alreadyStarted,
     });
   }
   return slots;

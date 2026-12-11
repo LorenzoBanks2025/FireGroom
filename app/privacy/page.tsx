@@ -1,8 +1,9 @@
 import PublicShell from '../../src/components/public/PublicShell.tsx';
-import CmsBlockRenderer from '../../src/components/public/CmsBlockRenderer.tsx';
+import PuckPage from '../../src/components/public/PuckPage.tsx';
 import { getPublicPageBySlug } from '../../src/lib/public-data.ts';
 
-export const dynamic = 'force-dynamic';
+// Cached in the data layer; rebuilt on admin publish.
+export const revalidate = 300;
 
 export default async function PrivacyPage() {
   const { settings, services, page } = await getPublicPageBySlug('privacy');
@@ -10,11 +11,7 @@ export default async function PrivacyPage() {
   return (
     <PublicShell settings={settings}>
       {page && (
-        <CmsBlockRenderer
-          blocks={page.blocks}
-          settings={settings}
-          services={services}
-        />
+        <PuckPage data={page.blocks} settings={settings} services={services} />
       )}
     </PublicShell>
   );

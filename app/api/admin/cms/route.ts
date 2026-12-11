@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { revalidateTag } from 'next/cache';
 import { eq } from 'drizzle-orm';
 import { db } from '../../../../src/db/index.ts';
 import { blogPosts, cmsPages, siteSettings } from '../../../../src/db/schema.ts';
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
+import { toPuckData } from '../../../../src/lib/puck/data.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,7 +22,10 @@ export async function PUT(req: Request) {
         title: string;
         seoTitle: string;
         seoDescription: string;
-        blocks: unknown[];
+        /** Puck page data. */
+        data?: unknown;
+        /** Legacy block array, accepted for older clients. */
+        blocks?: unknown;
       };
       post?: {
         id?: number;
@@ -48,23 +53,31 @@ export async function PUT(req: Request) {
         .set({ activeThemeId: body.themeId, updatedAt: new Date() })
         .where(eq(siteSettings.id, settingsRow.id))
         .returning();
+      revalidateTag('public-site');
       return NextResponse.json({ settings: updated });
     }
 
     if (body.kind === 'page' && body.page) {
       const p = body.page;
+      const puckData = toPuckData(p.data ?? p.blocks);
       const [updated] = await db
         .update(cmsPages)
         .set({
           title: p.title,
           seoTitle: p.seoTitle,
           seoDescription: p.seoDescription,
-          blocks: p.blocks,
+          blocks: puckData,
           updatedAt: new Date(),
         })
         .where(eq(cmsPages.slug, p.slug))
         .returning();
-      return NextResponse.json({ page: updated });
+      if (!updated) {
+        return NextResponse.json({ error: 'Page not found' }, { status: 404 });
+      }
+      revalidateTag('public-site');
+      return NextResponse.json({
+        page: { ...updated, updatedAt: updated.updatedAt.toISOString() },
+      });
     }
 
     if (body.kind === 'blog' && body.post) {
@@ -86,6 +99,7 @@ export async function PUT(req: Request) {
           })
           .where(eq(blogPosts.id, post.id))
           .returning();
+        revalidateTag('public-site');
         return NextResponse.json({ post: updated });
       }
       const [created] = await db
@@ -102,11 +116,13 @@ export async function PUT(req: Request) {
           published: post.published,
         })
         .returning();
+      revalidateTag('public-site');
       return NextResponse.json({ post: created });
     }
 
     if (body.kind === 'blog_delete' && body.postId) {
       await db.delete(blogPosts).where(eq(blogPosts.id, body.postId));
+      revalidateTag('public-site');
       return NextResponse.json({ deletedId: body.postId });
     }
 

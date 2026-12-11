@@ -1,50 +1,132 @@
 import { asc, desc, eq } from 'drizzle-orm';
+import { unstable_cache } from 'next/cache';
 import { db } from '../db/index.ts';
 import { blogPosts, cmsPages, services, siteSettings } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
+import { toPuckData } from './puck/data.ts';
+import { normalizeAdminBranding } from './branding.ts';
 import type {
   BlogPostItem,
   CmsPageData,
   PaymentConfig,
+  PublicSiteSettings,
   ServiceItem,
   SiteSettingsData,
 } from './types.ts';
 
-export async function getPublicSiteBundle() {
+export interface PublicGateway {
+  id: string;
+  label: string;
+  instructions: string;
+  accountHandle: string;
+}
+
+export interface PublicSiteBundle {
+  settings: PublicSiteSettings;
+  publicGateways: PublicGateway[];
+  services: ServiceItem[];
+  pages: CmsPageData[];
+  posts: BlogPostItem[];
+}
+
+/** Used only when the database is unreachable during a production build. */
+const FALLBACK_SETTINGS: PublicSiteSettings = {
+  id: 0,
+  businessName: 'FireGroom Atelier',
+  tagline: 'Calm, breed-specific canine grooming.',
+  logoUrl: '',
+  phone: '',
+  email: '',
+  address: '',
+  timezone: 'UTC',
+  currency: 'USD',
+  cancellationWindowHours: 24,
+  slotIntervalMinutes: 60,
+  activeThemeId: 'nordic-linen',
+  operatingHours: [],
+  analyticsConfig: {
+    gaMeasurementId: '',
+    gaEnabled: false,
+    gaAnonymizeIp: true,
+    fbPixelId: '',
+    fbPixelEnabled: false,
+    trackPageView: false,
+    trackInitiateCheckout: false,
+    trackSchedule: false,
+  },
+  calendarSyncConfig: {
+    googleEnabled: false,
+    googleCalendarId: '',
+    outlookEnabled: false,
+    outlookCalendarEmail: '',
+    includeClientNotes: false,
+  },
+};
+
+function toPublicSettings(row: SiteSettingsData): PublicSiteSettings {
+  return {
+    id: row.id,
+    businessName: row.businessName,
+    tagline: row.tagline,
+    logoUrl: row.logoUrl,
+    phone: row.phone,
+    email: row.email,
+    address: row.address,
+    timezone: row.timezone,
+    currency: row.currency,
+    cancellationWindowHours: row.cancellationWindowHours,
+    slotIntervalMinutes: row.slotIntervalMinutes,
+    activeThemeId: row.activeThemeId,
+    operatingHours: row.operatingHours,
+    analyticsConfig: row.analyticsConfig,
+    calendarSyncConfig: row.calendarSyncConfig,
+  };
+}
+
+async function loadPublicSiteBundle(): Promise<PublicSiteBundle> {
   await ensureSeeded();
 
-  const [settingsRow] = await db.select().from(siteSettings).limit(1);
-  const serviceRows = await db
-    .select()
-    .from(services)
-    .where(eq(services.active, true))
-    .orderBy(asc(services.sortOrder), asc(services.id));
-  const pageRows = await db.select().from(cmsPages);
-  const postRows = await db
-    .select()
-    .from(blogPosts)
-    .where(eq(blogPosts.published, true))
-    .orderBy(desc(blogPosts.publishedAt));
+  // One round trip window for all four reads.
+  const [settingsRows, serviceRows, pageRows, postRows] = await Promise.all([
+    db.select().from(siteSettings).limit(1),
+    db
+      .select()
+      .from(services)
+      .where(eq(services.active, true))
+      .orderBy(asc(services.sortOrder), asc(services.id)),
+    db.select().from(cmsPages),
+    db
+      .select()
+      .from(blogPosts)
+      .where(eq(blogPosts.published, true))
+      .orderBy(desc(blogPosts.publishedAt)),
+  ]);
 
-  const settings = settingsRow as unknown as SiteSettingsData;
-  const rawPayment = settingsRow?.paymentConfig as PaymentConfig | undefined;
-  const publicGateways = rawPayment
+  const settingsRow = settingsRows[0] as unknown as SiteSettingsData | undefined;
+  if (!settingsRow) {
+    throw new Error('Site settings are missing.');
+  }
+
+  const rawPayment = settingsRow.paymentConfig as PaymentConfig | undefined;
+  const publicGateways: PublicGateway[] = rawPayment
     ? Object.entries(rawPayment.gateways)
         .filter(([, cfg]) => cfg.enabled)
         .map(([id, cfg]) => ({
           id,
           label: cfg.label,
           instructions: cfg.instructions,
-          accountHandle: id === 'venmo' || id === 'cashapp' ? cfg.accountHandle : '',
+          accountHandle:
+            id === 'venmo' || id === 'cashapp' ? cfg.accountHandle : '',
         }))
     : [];
 
   return {
-    settings,
+    settings: toPublicSettings(settingsRow),
     publicGateways,
     services: serviceRows as unknown as ServiceItem[],
     pages: pageRows.map((p) => ({
       ...p,
+      blocks: toPuckData(p.blocks),
       updatedAt: p.updatedAt.toISOString(),
     })) as unknown as CmsPageData[],
     posts: postRows.map((p) => ({
@@ -53,6 +135,67 @@ export async function getPublicSiteBundle() {
     })) as unknown as BlogPostItem[],
   };
 }
+
+const emptyBundle = (): PublicSiteBundle => ({
+  settings: FALLBACK_SETTINGS,
+  publicGateways: [],
+  services: [],
+  pages: [],
+  posts: [],
+});
+
+/**
+ * Cached public content. Admin writes call revalidateTag('public-site'),
+ * so published changes show up at once while repeat visits skip the database.
+ */
+export const getPublicSiteBundle = unstable_cache(
+  async (): Promise<PublicSiteBundle> => {
+    try {
+      return await loadPublicSiteBundle();
+    } catch (error) {
+      // A production build without a reachable database must not fail.
+      if (process.env.NEXT_PHASE === 'phase-production-build') {
+        return emptyBundle();
+      }
+      throw error;
+    }
+  },
+  ['public-site-bundle'],
+  { revalidate: 300, tags: ['public-site'] },
+);
+
+/** Branding for the admin console and the setup installer. */
+export const getAdminBranding = unstable_cache(
+  async () => {
+    try {
+      await ensureSeeded();
+      const [row] = await db
+        .select({
+          adminBranding: siteSettings.adminBranding,
+          businessName: siteSettings.businessName,
+          logoUrl: siteSettings.logoUrl,
+        })
+        .from(siteSettings)
+        .limit(1);
+      return {
+        branding: normalizeAdminBranding(row?.adminBranding),
+        businessName: row?.businessName ?? '',
+        logoUrl: row?.logoUrl ?? '',
+      };
+    } catch (error) {
+      if (process.env.NEXT_PHASE === 'phase-production-build') {
+        return {
+          branding: normalizeAdminBranding(null),
+          businessName: '',
+          logoUrl: '',
+        };
+      }
+      throw error;
+    }
+  },
+  ['admin-branding'],
+  { revalidate: 300, tags: ['public-site'] },
+);
 
 export async function getPublicPageBySlug(slug: string) {
   const bundle = await getPublicSiteBundle();

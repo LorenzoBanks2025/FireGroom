@@ -1,9 +1,20 @@
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
 import { db } from '../../../../src/db/index.ts';
 import { bookings, clients, notificationLogs, siteSettings } from '../../../../src/db/schema.ts';
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
-import { renderTemplateString } from '../../../../src/lib/booking-logic.ts';
+import { renderTemplateString, timesOverlap } from '../../../../src/lib/booking-logic.ts';
+import { sendSms } from '../../../../src/lib/notifications/sms.ts';
+
+const ALLOWED_STATUSES = [
+  'pending',
+  'confirmed',
+  'in_grooming',
+  'completed',
+  'rescheduled',
+  'cancelled',
+];
+const ALLOWED_PAYMENT_STATUSES = ['paid', 'pending', 'refunded'];
 import type { BookingDogLineItem, MessagingConfig } from '../../../../src/lib/types.ts';
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +53,48 @@ export async function PATCH(req: Request) {
 
     const { booking, client } = existingRows[0];
 
+    if (body.status !== undefined && !ALLOWED_STATUSES.includes(body.status)) {
+      return NextResponse.json({ error: 'Unknown booking status' }, { status: 400 });
+    }
+    if (
+      body.paymentStatus !== undefined &&
+      !ALLOWED_PAYMENT_STATUSES.includes(body.paymentStatus)
+    ) {
+      return NextResponse.json({ error: 'Unknown payment status' }, { status: 400 });
+    }
+
+    if (body.appointmentDate !== undefined || body.appointmentTime !== undefined) {
+      const nextDate = body.appointmentDate ?? booking.appointmentDate;
+      const nextTime = body.appointmentTime ?? booking.appointmentTime;
+      const sameDay = await db
+        .select({
+          appointmentTime: bookings.appointmentTime,
+          totalDurationMinutes: bookings.totalDurationMinutes,
+        })
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.appointmentDate, nextDate),
+            ne(bookings.status, 'cancelled'),
+            ne(bookings.id, booking.id),
+          ),
+        );
+      const clash = sameDay.some((b) =>
+        timesOverlap(
+          nextTime,
+          booking.totalDurationMinutes,
+          b.appointmentTime,
+          b.totalDurationMinutes,
+        ),
+      );
+      if (clash) {
+        return NextResponse.json(
+          { error: 'Another booking already holds that time.' },
+          { status: 409 },
+        );
+      }
+    }
+
     const updates: Record<string, unknown> = { updatedAt: new Date() };
     if (body.status !== undefined) updates.status = body.status;
     if (body.paymentStatus !== undefined) updates.paymentStatus = body.paymentStatus;
@@ -70,13 +123,14 @@ export async function PATCH(req: Request) {
           })
         : `Reminder for ${dogNames} on ${updated.appointmentDate} at ${updated.appointmentTime}`;
 
+      const result = await sendSms({ to: client.phone, body: preview });
       await db.insert(notificationLogs).values({
         bookingId: booking.id,
         channel: 'sms',
         type: 'reminder',
         recipient: client.phone,
         subjectOrPreview: preview,
-        status: 'sent',
+        status: result.status,
       });
     }
 

@@ -1,86 +1,115 @@
 import type { Metadata } from 'next';
-import {
-  Archivo,
-  Bricolage_Grotesque,
-  Cormorant_Garamond,
-  DM_Sans,
-  Fraunces,
-  JetBrains_Mono,
-  Manrope,
-  Playfair_Display,
-  Plus_Jakarta_Sans,
-  Public_Sans,
-} from 'next/font/google';
+import { unstable_cache } from 'next/cache';
 import './globals.css';
+import { db } from '../src/db/index.ts';
+import { siteSettings } from '../src/db/schema.ts';
+import { getPublicSiteBundle } from '../src/lib/public-data.ts';
+import type { SeoConfig } from '../src/lib/types.ts';
+import {
+  fraunces,
+  jakarta,
+  cormorant,
+  manrope,
+  bricolage,
+  dmSans,
+  playfair,
+  publicSans,
+  archivo,
+  jetbrainsMono,
+  spaceGrotesk,
+  baloo,
+  anton,
+  instrumentSerif,
+} from '../src/lib/fonts.ts';
 
-const fraunces = Fraunces({
-  subsets: ['latin'],
-  variable: '--font-fraunces',
-  weight: ['400', '600', '700'],
-});
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  variable: '--font-jakarta',
-  weight: ['400', '500', '600', '700'],
-});
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  variable: '--font-cormorant',
-  weight: ['500', '600', '700'],
-});
-const manrope = Manrope({
-  subsets: ['latin'],
-  variable: '--font-manrope',
-  weight: ['400', '500', '600', '700'],
-});
-const bricolage = Bricolage_Grotesque({
-  subsets: ['latin'],
-  variable: '--font-bricolage',
-  weight: ['500', '600', '700'],
-});
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  variable: '--font-dm-sans',
-  weight: ['400', '500', '600', '700'],
-});
-const playfair = Playfair_Display({
-  subsets: ['latin'],
-  variable: '--font-playfair',
-  weight: ['500', '600', '700'],
-});
-const publicSans = Public_Sans({
-  subsets: ['latin'],
-  variable: '--font-public-sans',
-  weight: ['400', '500', '600', '700'],
-});
-const archivo = Archivo({
-  subsets: ['latin'],
-  variable: '--font-archivo',
-  weight: ['500', '600', '700'],
-});
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  weight: ['400', '500', '600'],
-});
+const FALLBACK_TITLE = 'FireGroom | Online Dog Grooming Booking & Studio Management';
+const FALLBACK_DESCRIPTION =
+  'Online dog grooming booking, transparent breed-size pricing packages, multi-dog appointments, and full salon CMS.';
+const FALLBACK_OG_DESCRIPTION =
+  'Book single or multi-dog grooming appointments online with transparent breed-size pricing.';
 
-export const metadata: Metadata = {
-  title: 'FireGroom | Online Dog Grooming Booking & Studio Management',
-  description:
-    'Online dog grooming booking, transparent breed-size pricing packages, multi-dog appointments, and full salon CMS.',
-  openGraph: {
-    title: 'FireGroom | Online Dog Grooming Booking & Studio Management',
-    description:
-      'Book single or multi-dog grooming appointments online with transparent breed-size pricing.',
-    type: 'website',
+function siteUrl(): string {
+  const raw =
+    process.env['NEXT_PUBLIC_SITE_URL'] ??
+    process.env['NEXT_PUBLIC_APP_URL'] ??
+    'http://localhost:3000';
+  return raw.replace(/\/+$/, '');
+}
+
+/** SEO columns are not part of the slim public bundle, so read them directly. */
+const readSeoRow = unstable_cache(
+  async () => {
+    const [row] = await db
+      .select({
+        businessName: siteSettings.businessName,
+        tagline: siteSettings.tagline,
+        seoConfig: siteSettings.seoConfig,
+      })
+      .from(siteSettings)
+      .limit(1);
+    return row ?? null;
   },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'FireGroom | Online Dog Grooming Booking & Studio Management',
-    description:
-      'Book single or multi-dog grooming appointments online with transparent breed-size pricing.',
-  },
-};
+  ['layout-seo-settings'],
+  { revalidate: 300, tags: ['public-site'] },
+);
+
+export async function generateMetadata(): Promise<Metadata> {
+  let businessName = 'FireGroom';
+  let tagline = '';
+  let seo: SeoConfig | null = null;
+
+  try {
+    const { settings } = await getPublicSiteBundle();
+    businessName = settings.businessName || businessName;
+    tagline = settings.tagline || '';
+  } catch {
+    // Empty or unreachable database: keep the fallback copy.
+  }
+
+  try {
+    const row = await readSeoRow();
+    if (row) {
+      businessName = row.businessName || businessName;
+      tagline = tagline || row.tagline || '';
+      seo = (row.seoConfig as SeoConfig | null) ?? null;
+    }
+  } catch {
+    seo = null;
+  }
+
+  const titleTemplate = seo?.titleTemplate?.trim() || `%s | ${businessName}`;
+  const defaultTitle = seo?.ogTitle?.trim() || businessName || FALLBACK_TITLE;
+  const description =
+    seo?.defaultDescription?.trim() || tagline || FALLBACK_DESCRIPTION;
+  const ogTitle = seo?.ogTitle?.trim() || defaultTitle;
+  const ogDescription = seo?.ogDescription?.trim() || description || FALLBACK_OG_DESCRIPTION;
+  const canonical = seo?.canonicalUrl?.trim();
+
+  return {
+    metadataBase: new URL(canonical || siteUrl()),
+    title: {
+      default: defaultTitle,
+      template: titleTemplate.includes('%s') ? titleTemplate : `%s | ${businessName}`,
+    },
+    description,
+    alternates: canonical ? { canonical } : undefined,
+    robots: seo?.robotsIndex === false ? { index: false, follow: true } : undefined,
+    openGraph: {
+      title: ogTitle,
+      description: ogDescription,
+      type: 'website',
+      siteName: businessName,
+      url: canonical || siteUrl(),
+      images: seo?.ogImage ? [{ url: seo.ogImage }] : undefined,
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: ogTitle,
+      description: ogDescription,
+      images: seo?.ogImage ? [seo.ogImage] : undefined,
+    },
+  };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -97,6 +126,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         publicSans.variable,
         archivo.variable,
         jetbrainsMono.variable,
+        spaceGrotesk.variable,
+        baloo.variable,
+        anton.variable,
+        instrumentSerif.variable,
       ].join(' ')}
     >
       <body suppressHydrationWarning className="antialiased">

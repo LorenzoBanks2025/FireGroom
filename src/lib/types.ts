@@ -3,7 +3,10 @@ export type ThemeId =
   | 'atelier-noir'
   | 'coastal-boardwalk'
   | 'botanical-conservatory'
-  | 'metro-utility';
+  | 'metro-utility'
+  | 'neon-lagoon'
+  | 'desert-sunset'
+  | 'paper-press';
 
 export type DogSize = 'small' | 'medium' | 'large' | 'xl';
 
@@ -95,6 +98,44 @@ export interface CalendarSyncConfig {
   includeClientNotes: boolean;
 }
 
+/**
+ * The slim settings object sent to public pages. Internal configuration
+ * (payments, messaging, calendar sync) never leaves the server.
+ */
+export type PublicSiteSettings = Pick<
+  SiteSettingsData,
+  | 'id'
+  | 'businessName'
+  | 'tagline'
+  | 'logoUrl'
+  | 'phone'
+  | 'email'
+  | 'address'
+  | 'timezone'
+  | 'currency'
+  | 'cancellationWindowHours'
+  | 'slotIntervalMinutes'
+  | 'activeThemeId'
+  | 'operatingHours'
+  | 'analyticsConfig'
+  | 'calendarSyncConfig'
+>;
+
+export type AdminLogoFont = 'display' | 'sans' | 'serif' | 'mono';
+
+/** White-label settings for the admin console. */
+export interface AdminBranding {
+  panelName: string;
+  logoMode: 'text' | 'image';
+  logoText: string;
+  logoImageUrl: string;
+  logoFont: AdminLogoFont;
+  accentColor: string;
+  supportEmail: string;
+  supportUrl: string;
+  footerNote: string;
+}
+
 export interface SiteSettingsData {
   id: number;
   businessName: string;
@@ -114,8 +155,22 @@ export interface SiteSettingsData {
   messagingConfig: MessagingConfig;
   paymentConfig: PaymentConfig;
   calendarSyncConfig: CalendarSyncConfig;
+  adminBranding: AdminBranding;
 }
 
+// Puck page data, stored as JSON in the cms_pages.blocks column.
+export interface PuckNode {
+  type: string;
+  props: Record<string, unknown> & { id: string };
+}
+
+export interface PuckPageData {
+  root: { props?: Record<string, unknown> };
+  content: PuckNode[];
+  zones?: Record<string, PuckNode[]>;
+}
+
+// Legacy block format, kept only to migrate pages saved before the Puck switch.
 export type CmsBlockType =
   | 'hero'
   | 'feature_grid'
@@ -148,7 +203,7 @@ export interface CmsPageData {
   title: string;
   seoTitle: string;
   seoDescription: string;
-  blocks: CmsBlock[];
+  blocks: PuckPageData;
   updatedAt: string;
 }
 

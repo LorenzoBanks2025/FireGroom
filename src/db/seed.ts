@@ -10,6 +10,9 @@ import {
   services,
   siteSettings,
 } from './schema.ts';
+import { PUCK_SEED_PAGE_LIST } from './puck-pages.ts';
+import { DEFAULT_ADMIN_BRANDING } from '../lib/branding.ts';
+import { ensureIndexes } from './indexes.ts';
 
 let seedPromise: Promise<void> | null = null;
 
@@ -21,10 +24,12 @@ function isoDateOffset(daysOffset: number): string {
 
 export async function ensureSeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
-  seedPromise = runSeed().catch((err) => {
-    seedPromise = null;
-    throw err;
-  });
+  seedPromise = ensureIndexes()
+    .then(runSeed)
+    .catch((err) => {
+      seedPromise = null;
+      throw err;
+    });
   return seedPromise;
 }
 
@@ -45,6 +50,7 @@ async function runSeed(): Promise<void> {
     cancellationWindowHours: 24,
     slotIntervalMinutes: 60,
     activeThemeId: 'nordic-linen',
+    adminBranding: DEFAULT_ADMIN_BRANDING,
     operatingHours: [
       { day: 0, label: 'Sunday', open: '10:00', close: '16:00', closed: true },
       { day: 1, label: 'Monday', open: '08:30', close: '17:30', closed: false },
@@ -293,214 +299,8 @@ async function runSeed(): Promise<void> {
     ])
     .returning();
 
-  // 3. CMS Pages
-  await db.insert(cmsPages).values([
-    {
-      slug: 'home',
-      title: 'Home',
-      seoTitle: 'FireGroom Atelier | Calm Canine Grooming & Online Booking',
-      seoDescription:
-        'Quiet, cage-free dog grooming studio in Portland with transparent breed-size pricing and multi-dog online booking.',
-      blocks: [
-        {
-          id: 'home-hero',
-          type: 'hero',
-          heading: 'Unhurried grooming tailored to your dog’s coat and temperament.',
-          subheading:
-            'Cage-free, one-on-one appointments in Portland. Book single or multi-dog visits online with instant SMS confirmation and clear breed-size pricing.',
-          ctaLabel: 'Book an Appointment',
-          ctaHref: '/booking',
-          imageUrl: '/images/hero_grooming_salon_1797009465831.jpg',
-        },
-        {
-          id: 'home-features',
-          type: 'feature_grid',
-          heading: 'Designed around calm handling and transparent care',
-          subheading: 'Every visit includes unhurried prep, botanical formulations, and direct groomer notes.',
-          items: [
-            {
-              title: '01. Cage-Free Studio Flow',
-              description:
-                'Dogs stay with one dedicated stylist from check-in to pickup—no stacked drying cages or loud kennel rooms.',
-              meta: '90-min dedicated slots',
-            },
-            {
-              title: '02. Multi-Dog & Recurring Savings',
-              description:
-                'Book two or more dogs in one trip for an automatic 10% household discount, or set a 4-week recurring cadence.',
-              meta: '10% multi-dog discount',
-            },
-            {
-              title: '03. Instant SMS & Calendar Sync',
-              description:
-                'Receive live SMS arrival updates and sync appointments straight to Google Calendar or Outlook.',
-              meta: '24h smart reminders',
-            },
-          ],
-        },
-        {
-          id: 'home-pricing',
-          type: 'pricing_showcase',
-          heading: 'Transparent packages by coat and weight',
-          subheading: 'Select your dog’s size tier to preview exact rates before you book.',
-          ctaLabel: 'View Full Pricing Matrix',
-          ctaHref: '/pricing',
-        },
-        {
-          id: 'home-testimonials',
-          type: 'testimonials',
-          heading: 'Trusted by 1,400+ Portland dog households',
-          subheading: 'Verified reviews from recurring studio clients.',
-          items: [
-            {
-              title: 'Hannah & Oliver Mercer — Pearl District',
-              description:
-                'Our anxious rescue Golden used to tremble at old salons. After switching to FireGroom’s morning solo slot, he trots straight to the oak table.',
-              meta: 'Mini Goldendoodle · Every 4 Weeks',
-            },
-            {
-              title: 'Marcus Vance — Laurelhurst',
-              description:
-                'Booking both our Bernese Mountain Dog and Corgi together online takes under two minutes, and the de-shedding coat therapy cut vacuuming in half.',
-              meta: 'Multi-Dog Household · 18 visits',
-            },
-            {
-              title: 'Priya Nair — Nob Hill',
-              description:
-                'Transparent pricing with zero surprise add-on charges at pickup, plus detailed coat notes saved for every visit.',
-              meta: 'Bichon Frise · Signature Groom',
-            },
-          ],
-        },
-        {
-          id: 'home-cta',
-          type: 'cta_banner',
-          heading: 'Reserve your dog’s calm studio session today.',
-          subheading:
-            'New and returning clients can pick exact times, combine multiple dogs, and reschedule online anytime.',
-          ctaLabel: 'Schedule Online Now',
-          ctaHref: '/booking',
-        },
-      ],
-    },
-    {
-      slug: 'about',
-      title: 'About Us',
-      seoTitle: 'About FireGroom Atelier | Our Stylists & Calm Philosophy',
-      seoDescription:
-        'Meet our Fear-Free certified master groomers and learn how our quiet Portland studio operates.',
-      blocks: [
-        {
-          id: 'about-story',
-          type: 'split_story',
-          heading: 'A studio built for dogs who deserve quiet attention.',
-          subheading: 'Founded in 2021 on NW Flanders Street',
-          body: 'FireGroom began with a simple observation: most grooming shops prioritize volume over calm. We cap studio capacity at three dogs on floor at any hour, use low-decibel velocity dryers, and formulate our bath bar around oat, chamomile, and aloe botanicals free of sulfates or synthetic dyes.',
-          ctaLabel: 'Meet Our Booking Calendar',
-          ctaHref: '/booking',
-          imageUrl: '/images/about_groomer_portrait_1797009465588.jpg',
-        },
-        {
-          id: 'about-standards',
-          type: 'feature_grid',
-          heading: 'Our Studio Standards',
-          subheading: 'Safety, sanitation, and gentle handling benchmarks on every appointment.',
-          items: [
-            {
-              title: '01. Fear-Free Certified Team',
-              description:
-                'Every stylist completes annual canine body-language and low-stress handling certification.',
-              meta: '100% certified staff',
-            },
-            {
-              title: '02. Hospital-Grade Tool Sterilization',
-              description:
-                'Blades, shears, and combs undergo ultrasonic and UV-C sanitization between each dog.',
-              meta: 'Between every groom',
-            },
-            {
-              title: '03. Breed Coat Journaling',
-              description:
-                'We log blade lengths, skin sensitivities, and temperament notes so every return visit feels seamless.',
-              meta: 'Saved per dog profile',
-            },
-          ],
-        },
-      ],
-    },
-    {
-      slug: 'faq',
-      title: 'Frequently Asked Questions',
-      seoTitle: 'Grooming FAQ | FireGroom Atelier',
-      seoDescription:
-        'Answers on vaccination requirements, multi-dog bookings, matting policies, and online rescheduling.',
-      blocks: [
-        {
-          id: 'faq-main',
-          type: 'faq_list',
-          heading: 'Questions before your visit',
-          subheading: 'Everything you need to know about bookings, vaccinations, and coat care.',
-          items: [
-            {
-              title: 'What vaccinations are required before grooming?',
-              description:
-                'All dogs over 16 weeks must be current on Rabies, DHPP, and Bordetella. Puppies under 16 weeks may book our Puppy First Intro Groom with age-appropriate distemper series.',
-            },
-            {
-              title: 'How does multi-dog appointment pricing work?',
-              description:
-                'You can add as many dogs as needed in a single booking. Each dog receives its own service selection by weight tier, and orders with 2 or more dogs automatically receive a 10% household discount.',
-            },
-            {
-              title: 'Can I reschedule or cancel my appointment online?',
-              description:
-                'Yes. Use your booking confirmation code (for example FG-1042) and email on the Booking page under Manage Appointment to reschedule or cancel up to 24 hours in advance.',
-            },
-            {
-              title: 'How do recurring grooming plans work?',
-              description:
-                'Select Weekly, Biweekly, Every 4 Weeks, or Monthly during checkout. We reserve your preferred cadence and send an automated SMS reminder 24 hours before each upcoming appointment.',
-            },
-            {
-              title: 'Which payment methods do you accept online?',
-              description:
-                'We accept Stripe cards, PayPal, Venmo, Cash App, Authorize.net, and ACH/eCheck bank transfers.',
-            },
-          ],
-        },
-      ],
-    },
-    {
-      slug: 'terms',
-      title: 'Terms of Service',
-      seoTitle: 'Terms of Service | FireGroom Atelier',
-      seoDescription: 'Studio booking policies, cancellation windows, and coat safety terms.',
-      blocks: [
-        {
-          id: 'terms-body',
-          type: 'legal_prose',
-          heading: 'Terms of Service',
-          subheading: 'Effective January 1, 2026',
-          body: '1. Appointments & Cancellation Window\nAll appointments require a confirmed booking code. Rescheduling or cancelling at least 24 hours prior to your scheduled start time incurs no fee. Cancellations inside 24 hours or missed appointments may be subject to a 25% studio reservation fee.\n\n2. Coat Condition & Humane Dematting\nWe prioritize your dog’s comfort over aesthetic length. If a coat presents tight pelting or severe matting close to the skin, our stylist will consult with you on a safe, humane reset clip rather than painful brushing.\n\n3. Health & Safety Disclosures\nOwners confirm all pets are free of contagious parasites or infections and disclose any behavioral sensitivities, recent surgeries, or allergies in the dog profile notes.\n\n4. Payment & Recurring Bookings\nOnline totals reflect breed size and selected add-ons. Recurring grooming plans may be paused, rescheduled, or cancelled online anytime before the cancellation window.',
-        },
-      ],
-    },
-    {
-      slug: 'privacy',
-      title: 'Privacy Policy',
-      seoTitle: 'Privacy Policy | FireGroom Atelier',
-      seoDescription: 'How FireGroom Atelier handles client contact details, pet profiles, and SMS reminders.',
-      blocks: [
-        {
-          id: 'privacy-body',
-          type: 'legal_prose',
-          heading: 'Privacy Policy',
-          subheading: 'Effective January 1, 2026',
-          body: '1. Information We Collect\nWe collect owner contact details (name, email, phone), pet health and grooming notes, and appointment history solely to deliver grooming services, transactional confirmations, and requested SMS reminders.\n\n2. SMS & Email Communications\nWhen you opt in to transactional SMS notifications, we send appointment confirmations, 24-hour reminders, and pickup ready alerts. You may opt out or update preferences at any time.\n\n3. Payment Security\nPayment credentials are processed directly by PCI-compliant gateways (Stripe, PayPal, Authorize.net, ACH). FireGroom never stores raw card numbers on studio servers.\n\n4. Analytics & Cookies\nIf enabled by the studio administrator, anonymized analytics help us measure booking flow reliability without selling or sharing personal data with third parties.',
-        },
-      ],
-    },
-  ]);
+  // 3. CMS Pages (Puck data)
+  await db.insert(cmsPages).values(PUCK_SEED_PAGE_LIST);
 
   // 4. Blog Posts
   await db.insert(blogPosts).values([
