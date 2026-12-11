@@ -13,18 +13,31 @@ import {
   Palette,
   Settings,
   Sliders,
+  Sparkles,
   TrendingUp,
   Users,
 } from 'lucide-react';
 import BookingsCalendarTab from './BookingsCalendarTab.tsx';
 import ClientsDogsTab from './ClientsDogsTab.tsx';
-import CmsPageBuilderTab from './CmsPageBuilderTab.tsx';
+import dynamic from 'next/dynamic';
+
+// The Puck editor is large, so it loads only when the Pages tab opens.
+const PuckPageBuilderTab = dynamic(() => import('./PuckPageBuilderTab.tsx'), {
+  ssr: false,
+  loading: () => (
+    <div className="p-10 text-sm text-slate-500">Loading page builder…</div>
+  ),
+});
 import BlogEditorTab from './BlogEditorTab.tsx';
 import ThemesManagerTab from './ThemesManagerTab.tsx';
 import AnalyticsSeoTab from './AnalyticsSeoTab.tsx';
 import MessagingPaymentsTab from './MessagingPaymentsTab.tsx';
 import RevenueFinanceTab from './RevenueFinanceTab.tsx';
 import StudioConfigTab from './StudioConfigTab.tsx';
+import BrandingTab from './BrandingTab.tsx';
+import Preloader from '../ui/Preloader.tsx';
+import { THEME_LIST } from '../../lib/themes.ts';
+import { adminLogoFontStack, normalizeAdminBranding } from '../../lib/branding.ts';
 import type {
   BlogPostItem,
   BookingRecord,
@@ -44,7 +57,8 @@ type AdminTab =
   | 'analytics'
   | 'revenue'
   | 'services'
-  | 'business';
+  | 'business'
+  | 'branding';
 
 interface OverviewPayload {
   settings: SiteSettingsData;
@@ -98,9 +112,9 @@ const NAV_GROUPS: Array<{
   {
     heading: 'CMS & Design',
     items: [
-      { id: 'pages', label: 'Page Builder', icon: Layout },
+      { id: 'pages', label: 'Page Builder (Puck)', icon: Layout },
       { id: 'blog', label: 'Blog Editor', icon: BookOpen },
-      { id: 'themes', label: 'Themes (5 Styles)', icon: Palette },
+      { id: 'themes', label: `Themes (${THEME_LIST.length} Styles)`, icon: Palette },
       { id: 'analytics', label: 'Analytics, Pixel & SEO', icon: BarChart3 },
     ],
   },
@@ -110,6 +124,7 @@ const NAV_GROUPS: Array<{
       { id: 'revenue', label: 'Revenue & PDF Reports', icon: TrendingUp },
       { id: 'services', label: 'Services & Hours', icon: Sliders },
       { id: 'business', label: 'Logo & Business Info', icon: Settings },
+      { id: 'branding', label: 'Admin Panel Branding', icon: Sparkles },
     ],
   },
 ];
@@ -179,12 +194,16 @@ export default function AdminWorkspace({
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.id === activeTab)?.label ??
     'Dashboard';
 
+  const branding = normalizeAdminBranding(data?.settings.adminBranding);
+
+  useEffect(() => {
+    document.title = data
+      ? `${branding.panelName} \u00b7 ${data.settings.businessName}`
+      : branding.panelName;
+  }, [branding.panelName, data]);
+
   if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm text-slate-600">Loading FireGroom Console...</p>
-      </div>
-    );
+    return <Preloader />;
   }
 
   if (error || !data) {
@@ -208,9 +227,30 @@ export default function AdminWorkspace({
       <aside className="w-full md:w-64 shrink-0 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-5 flex flex-col justify-between gap-6">
         <div className="space-y-6">
           <div className="flex items-center justify-between md:block">
-            <p className="text-lg font-bold tracking-tight text-slate-900">
-              {data.settings.businessName}
-            </p>
+            <div className="min-w-0">
+              {branding.logoMode === 'image' && branding.logoImageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={branding.logoImageUrl}
+                  alt={branding.logoText || branding.panelName}
+                  className="max-h-9 w-auto"
+                />
+              ) : (
+                <p
+                  className="text-lg leading-tight tracking-tight truncate"
+                  style={{
+                    fontFamily: adminLogoFontStack(branding.logoFont),
+                    color: branding.accentColor,
+                    fontWeight: 700,
+                  }}
+                >
+                  {branding.logoText || branding.panelName}
+                </p>
+              )}
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mt-1 truncate">
+                {branding.panelName}
+              </p>
+            </div>
             <p className="text-xs text-slate-500 mt-0.5 truncate">{adminEmail}</p>
           </div>
 
@@ -229,10 +269,9 @@ export default function AdminWorkspace({
                       type="button"
                       onClick={() => setActiveTab(item.id)}
                       className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-700 hover:bg-slate-100'
+                        active ? 'text-white' : 'text-slate-700 hover:bg-slate-100'
                       }`}
+                      style={active ? { backgroundColor: branding.accentColor } : undefined}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span>{item.label}</span>
@@ -259,6 +298,11 @@ export default function AdminWorkspace({
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
           </button>
+          {branding.footerNote && (
+            <p className="text-[10px] text-slate-400 text-center leading-relaxed">
+              {branding.footerNote}
+            </p>
+          )}
         </div>
       </aside>
 
@@ -266,19 +310,24 @@ export default function AdminWorkspace({
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-4">
           <div className="text-xs text-slate-500">
-            <span>FireGroom Admin</span>
+            <span>{branding.panelName}</span>
             <span className="mx-2">/</span>
             <span className="font-semibold text-slate-900">{activeLabel}</span>
           </div>
           <Link
             href="/booking"
-            className="px-3.5 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-md whitespace-nowrap shrink-0"
+            className="px-3.5 py-1.5 text-xs font-semibold text-white rounded-md whitespace-nowrap shrink-0"
+            style={{ backgroundColor: branding.accentColor }}
           >
             Public Booking Page
           </Link>
         </header>
 
-        <main className="flex-1 p-6 lg:p-8 max-w-6xl w-full">
+        <main
+          className={`flex-1 p-6 lg:p-8 w-full ${
+            activeTab === 'pages' ? 'max-w-none' : 'max-w-6xl'
+          }`}
+        >
           {activeTab === 'bookings' && (
             <BookingsCalendarTab
               bookings={data.bookings}
@@ -335,8 +384,10 @@ export default function AdminWorkspace({
           )}
 
           {activeTab === 'pages' && (
-            <CmsPageBuilderTab
+            <PuckPageBuilderTab
               pages={data.pages}
+              settings={data.settings}
+              services={data.services}
               bearerToken={bearerToken}
               onPageSaved={(savedPage) =>
                 setData((prev) =>
@@ -402,6 +453,14 @@ export default function AdminWorkspace({
               services={data.services}
               bearerToken={bearerToken}
               onRefresh={loadOverview}
+            />
+          )}
+
+          {activeTab === 'branding' && (
+            <BrandingTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSaved={loadOverview}
             />
           )}
         </main>

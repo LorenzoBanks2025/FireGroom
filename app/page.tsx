@@ -1,11 +1,12 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import PublicShell from '../src/components/public/PublicShell.tsx';
-import CmsBlockRenderer from '../src/components/public/CmsBlockRenderer.tsx';
+import PuckPage from '../src/components/public/PuckPage.tsx';
 import { getPublicPageBySlug } from '../src/lib/public-data.ts';
 import { THEMES } from '../src/lib/themes.ts';
 
-export const dynamic = 'force-dynamic';
+// Cached in the data layer; rebuilt on admin publish.
+export const revalidate = 300;
 
 export default async function HomePage() {
   const { settings, services, posts, page } = await getPublicPageBySlug('home');
@@ -15,11 +16,7 @@ export default async function HomePage() {
   return (
     <PublicShell settings={settings}>
       {page && (
-        <CmsBlockRenderer
-          blocks={page.blocks}
-          settings={settings}
-          services={services}
-        />
+        <PuckPage data={page.blocks} settings={settings} services={services} />
       )}
 
       {/* Latest Coat Care Journal Preview */}

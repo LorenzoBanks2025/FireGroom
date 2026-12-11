@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
+import { revalidateTag } from 'next/cache';
 import { eq } from 'drizzle-orm';
 import { db } from '../../../../src/db/index.ts';
 import { services, siteSettings } from '../../../../src/db/schema.ts';
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
+import { normalizeAdminBranding } from '../../../../src/lib/branding.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,17 +62,22 @@ export async function PUT(req: Request) {
         'messagingConfig',
         'paymentConfig',
         'calendarSyncConfig',
+        'adminBranding',
       ];
       for (const f of fields) {
         if (body.settings[f] !== undefined) {
           allowed[f] = body.settings[f];
         }
       }
+      if (body.settings['adminBranding'] !== undefined) {
+        allowed['adminBranding'] = normalizeAdminBranding(body.settings['adminBranding']);
+      }
       const [updated] = await db
         .update(siteSettings)
         .set(allowed)
         .where(eq(siteSettings.id, current.id))
         .returning();
+      revalidateTag('public-site');
       return NextResponse.json({ settings: updated });
     }
 
@@ -97,6 +104,7 @@ export async function PUT(req: Request) {
           })
           .where(eq(services.id, s.id))
           .returning();
+        revalidateTag('public-site');
         return NextResponse.json({ service: updated });
       }
       const [created] = await db
@@ -118,11 +126,13 @@ export async function PUT(req: Request) {
           sortOrder: Number(s.sortOrder) || 10,
         })
         .returning();
+      revalidateTag('public-site');
       return NextResponse.json({ service: created });
     }
 
     if (body.kind === 'service_delete' && body.serviceId) {
       await db.delete(services).where(eq(services.id, body.serviceId));
+      revalidateTag('public-site');
       return NextResponse.json({ deletedId: body.serviceId });
     }
 

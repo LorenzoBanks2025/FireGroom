@@ -1,9 +1,15 @@
 import { notFound } from 'next/navigation';
 import PublicShell from '../../../src/components/public/PublicShell.tsx';
-import { BlogPostDetailView } from '../../../src/components/public/BlogViews.tsx';
+import { BlogPostDetailView } from '../../../src/components/public/BlogPostView.tsx';
 import { getPublicSiteBundle } from '../../../src/lib/public-data.ts';
 
-export const dynamic = 'force-dynamic';
+// Cached in the data layer; rebuilt on admin publish.
+export const revalidate = 300;
+
+export async function generateStaticParams() {
+  const { posts } = await getPublicSiteBundle();
+  return posts.map((post) => ({ slug: post.slug }));
+}
 
 export default async function BlogDetailPage({
   params,

@@ -8,10 +8,18 @@ const globalForSession = globalThis as typeof globalThis & {
   _firegroomSessionSecret?: Buffer;
 };
 
+let warnedMissingSecret = false;
+
 function getSessionSecret(): Buffer {
   const envSecret = process.env['SESSION_SECRET'];
   if (envSecret && envSecret.length >= 16) {
     return crypto.createHash('sha256').update(envSecret).digest();
+  }
+  if (process.env.NODE_ENV === 'production' && !warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn(
+      'SESSION_SECRET is not set. Admin sessions will end on restart and will not work across multiple instances.',
+    );
   }
   if (!globalForSession._firegroomSessionSecret) {
     globalForSession._firegroomSessionSecret = crypto.randomBytes(32);

@@ -47,10 +47,12 @@ export default function ThemesManagerTab({
       <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            5 Curated Studio Themes
+            {THEME_LIST.length} Expressive Studio Themes
           </h2>
           <p className="text-xs text-slate-600">
-            Each theme changes your public typography pairing, color system, border radius geometry, hero architecture, and pricing layouts.
+            Each theme swaps the type pairing, color system, border geometry,
+            hero architecture, button and card shapes, image treatment,
+            decorative motif, and pricing layout.
           </p>
         </div>
         <a
@@ -121,6 +123,9 @@ export default function ThemesManagerTab({
                     </p>
                     <p className="text-[11px]" style={{ color: t.palette.muted }}>
                       {t.geometry.heroLayout.replace('-', ' ')} · {t.geometry.radiusLabel}
+                    </p>
+                    <p className="text-[11px]" style={{ color: t.palette.muted }}>
+                      Motif: {t.style.motif} · {t.geometry.pricingLayout.replace('-', ' ')}
                     </p>
                   </div>
 

@@ -25,28 +25,35 @@ export async function GET(req: Request) {
   try {
     await ensureSeeded();
 
-    const [settingsRow] = await db.select().from(siteSettings).limit(1);
-    const serviceRows = await db
-      .select()
-      .from(services)
-      .orderBy(asc(services.sortOrder), asc(services.id));
-    const pageRows = await db.select().from(cmsPages).orderBy(asc(cmsPages.id));
-    const postRows = await db
-      .select()
-      .from(blogPosts)
-      .orderBy(desc(blogPosts.publishedAt));
-    const clientRows = await db.select().from(clients).orderBy(desc(clients.createdAt));
-    const dogRows = await db.select().from(dogs).orderBy(asc(dogs.name));
-    const bookingRows = await db
-      .select({ booking: bookings, client: clients })
-      .from(bookings)
-      .innerJoin(clients, eq(bookings.clientId, clients.id))
-      .orderBy(desc(bookings.appointmentDate), asc(bookings.appointmentTime));
-    const logRows = await db
-      .select()
-      .from(notificationLogs)
-      .orderBy(desc(notificationLogs.createdAt))
-      .limit(50);
+    // All reads are independent, so they go out together.
+    const [
+      settingsRows,
+      serviceRows,
+      pageRows,
+      postRows,
+      clientRows,
+      dogRows,
+      bookingRows,
+      logRows,
+    ] = await Promise.all([
+      db.select().from(siteSettings).limit(1),
+      db.select().from(services).orderBy(asc(services.sortOrder), asc(services.id)),
+      db.select().from(cmsPages).orderBy(asc(cmsPages.id)),
+      db.select().from(blogPosts).orderBy(desc(blogPosts.publishedAt)),
+      db.select().from(clients).orderBy(desc(clients.createdAt)),
+      db.select().from(dogs).orderBy(asc(dogs.name)),
+      db
+        .select({ booking: bookings, client: clients })
+        .from(bookings)
+        .innerJoin(clients, eq(bookings.clientId, clients.id))
+        .orderBy(desc(bookings.appointmentDate), asc(bookings.appointmentTime)),
+      db
+        .select()
+        .from(notificationLogs)
+        .orderBy(desc(notificationLogs.createdAt))
+        .limit(50),
+    ]);
+    const settingsRow = settingsRows[0];
 
     const flatBookings = bookingRows.map(({ booking, client }) => ({
       ...booking,

@@ -24,6 +24,15 @@ export const adminCredentials = pgTable('admin_credentials', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const adminPasswordResets = pgTable('admin_password_resets', {
+  id: serial('id').primaryKey(),
+  email: text('email').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const siteSettings = pgTable('site_settings', {
   id: serial('id').primaryKey(),
   businessName: text('business_name').notNull(),
@@ -43,6 +52,7 @@ export const siteSettings = pgTable('site_settings', {
   messagingConfig: jsonb('messaging_config').notNull(),
   paymentConfig: jsonb('payment_config').notNull(),
   calendarSyncConfig: jsonb('calendar_sync_config').notNull(),
+  adminBranding: jsonb('admin_branding').notNull().default({}),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -134,6 +144,7 @@ export const bookings = pgTable('bookings', {
   groomerNotes: text('groomer_notes').notNull().default(''),
   reminderSent: boolean('reminder_sent').notNull().default(false),
   smsConfirmationSent: boolean('sms_confirmation_sent').notNull().default(false),
+  emailConfirmationSent: boolean('email_confirmation_sent').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

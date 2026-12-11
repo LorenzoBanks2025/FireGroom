@@ -8,10 +8,10 @@ import {
   formatTimeDisplay,
   getServicePriceForSize,
 } from '../../lib/booking-logic.ts';
-import type { DogSize, ServiceItem, SiteSettingsData } from '../../lib/types.ts';
+import type { DogSize, ServiceItem, PublicSiteSettings } from '../../lib/types.ts';
 
 interface PricingMatrixViewProps {
-  settings: SiteSettingsData;
+  settings: PublicSiteSettings;
   services: ServiceItem[];
 }
 

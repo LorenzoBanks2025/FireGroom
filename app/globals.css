@@ -18,3 +18,129 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* ------------------------------------------------------------------ */
+/* Admin preloader animations                                          */
+/* ------------------------------------------------------------------ */
+
+@keyframes fg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fg-indeterminate {
+  0% {
+    transform: translateX(-110%) scaleX(0.35);
+  }
+  50% {
+    transform: translateX(0%) scaleX(0.75);
+  }
+  100% {
+    transform: translateX(110%) scaleX(0.35);
+  }
+}
+
+@keyframes fg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fg-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.fg-spin {
+  animation: fg-spin 0.9s linear infinite;
+}
+
+.fg-spin-slow {
+  animation: fg-spin 2.4s linear infinite;
+}
+
+.fg-progress-bar {
+  animation: fg-indeterminate 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.fg-rise {
+  animation: fg-rise 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fg-pulse {
+  animation: fg-pulse 1.6s ease-in-out infinite;
+}
+
+/* ------------------------------------------------------------------ */
+/* Public page motion                                                  */
+/* ------------------------------------------------------------------ */
+
+@keyframes fg-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.fg-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: fg-marquee 28s linear infinite;
+}
+
+/* Booking stepper transitions */
+@keyframes fg-step-forward {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fg-step-back {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.fg-step-forward {
+  animation: fg-step-forward 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fg-step-back {
+  animation: fg-step-back 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fg-marquee-track,
+  .fg-spin,
+  .fg-spin-slow,
+  .fg-progress-bar,
+  .fg-rise,
+  .fg-pulse,
+  .fg-step-forward,
+  .fg-step-back {
+    animation: none;
+  }
+}
