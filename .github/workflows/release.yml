@@ -1,0 +1,75 @@
+name: Release
+
+# Every merge to main is verified, then semantic-release bumps the SemVer
+# version from the Conventional Commit messages, updates CHANGELOG.md and
+# creates the Git tag plus GitHub release. publish.yml builds the image from
+# that tag.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  SQL_HOST: localhost
+  SQL_PORT: "5432"
+  SQL_USER: user
+  SQL_PASSWORD: pass
+  SQL_DB_NAME: db
+
+jobs:
+  release:
+    name: Verify and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # RELEASE_TOKEN is optional. Set it (a fine-grained PAT with contents:
+      # write) so the tag semantic-release pushes also starts publish.yml:
+      # tags made with GITHUB_TOKEN do not trigger other workflows.
+      - name: Checkout (full history and tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npx eslint .
+
+      - name: Unit tests
+        run: npx tsx --test src/lib/booking-logic.test.ts
+
+      - name: Production build
+        run: npm run build
+
+      - name: Semantic release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: npx semantic-release

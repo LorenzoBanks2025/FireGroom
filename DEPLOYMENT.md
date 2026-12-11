@@ -110,3 +110,18 @@ Before you hand the install to a customer:
 `.github/workflows/ci.yml` runs typecheck, lint, unit tests and a production
 build on every push and pull request, using placeholder SQL values. It does not
 need a database. The older `ci-cd.yml` deploy workflow is unchanged and separate.
+
+## Keys and secrets in the app
+
+You do not have to edit files to connect services. Sign in at `/admin`, open
+**System → API Keys & Secrets**, and paste the keys for Resend, Twilio and
+Stripe. The app encrypts them with AES-256-GCM before saving.
+
+- Set `SECRET_ENCRYPTION_KEY` (32+ random characters) in the environment
+  first. Without it, saved keys are refused. `SESSION_SECRET` works as a
+  fallback, but use a separate key when you can.
+- Values in the server environment always win over saved values. Clear a
+  saved value to fall back to the environment.
+- Use **Test connection** to send a real test email or SMS, or to check the
+  Stripe key against the Stripe API.
+- The Stripe webhook endpoint is `https://your-domain/api/webhooks/stripe`.

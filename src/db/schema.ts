@@ -33,6 +33,12 @@ export const adminPasswordResets = pgTable('admin_password_resets', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const appSecrets = pgTable('app_secrets', {
+  name: text('name').primaryKey(),
+  ciphertext: text('ciphertext').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const siteSettings = pgTable('site_settings', {
   id: serial('id').primaryKey(),
   businessName: text('business_name').notNull(),

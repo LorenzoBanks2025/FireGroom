@@ -1,26 +1,48 @@
 name: CI
 
+# Runs on every branch except main. main is handled by release.yml, so pull
+# requests and topic branches get fast feedback without double work.
 on:
   push:
+    branches-ignore: [main]
   pull_request:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  # Placeholder values: the build must not need a reachable database.
+  SQL_HOST: localhost
+  SQL_PORT: "5432"
+  SQL_USER: user
+  SQL_PASSWORD: pass
+  SQL_DB_NAME: db
+
 jobs:
+  secrets-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for committed secrets (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   verify:
     name: Typecheck, lint, test, build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # Placeholder values: the build must not need a reachable database.
-      SQL_HOST: localhost
-      SQL_PORT: "5432"
-      SQL_USER: user
-      SQL_PASSWORD: pass
-      SQL_DB_NAME: db
-      NEXT_TELEMETRY_DISABLED: "1"
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,13 +52,13 @@ jobs:
         with:
           node-version: "22"
 
-      # There is no package-lock.json in the repo yet, so setup-node's npm
-      # cache cannot be used. Cache the npm download folder instead.
+      # The repo has no package-lock.json yet, so cache the npm download
+      # folder. The key changes when the lockfile or manifest changes.
       - name: Cache npm
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package.json', 'bun.lock', 'package-lock.json') }}
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json') }}
           restore-keys: |
             npm-${{ runner.os }}-
 
