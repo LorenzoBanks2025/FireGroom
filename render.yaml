@@ -1,0 +1,39 @@
+databases:
+  - name: firegroom-db
+    databaseName: firegroom
+    user: firegroom
+    plan: starter
+
+services:
+  - type: web
+    name: firegroom-web
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SQL_HOST
+        fromDatabase:
+          name: firegroom-db
+          property: host
+      - key: SQL_PORT
+        fromDatabase:
+          name: firegroom-db
+          property: port
+      - key: SQL_USER
+        fromDatabase:
+          name: firegroom-db
+          property: user
+      - key: SQL_PASSWORD
+        fromDatabase:
+          name: firegroom-db
+          property: password
+      - key: SQL_DB_NAME
+        fromDatabase:
+          name: firegroom-db
+          property: database
+      - key: SQL_SSL
+        value: "true"

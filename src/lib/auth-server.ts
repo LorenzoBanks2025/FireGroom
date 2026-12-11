@@ -1,0 +1,150 @@
+import crypto from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { adminAuth } from './firebase-admin.ts';
+import { db } from '../db/index.ts';
+import { adminCredentials, users } from '../db/schema.ts';
+
+const globalForSession = globalThis as typeof globalThis & {
+  _firegroomSessionSecret?: Buffer;
+};
+
+function getSessionSecret(): Buffer {
+  const envSecret = process.env['SESSION_SECRET'];
+  if (envSecret && envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(envSecret).digest();
+  }
+  if (!globalForSession._firegroomSessionSecret) {
+    globalForSession._firegroomSessionSecret = crypto.randomBytes(32);
+  }
+  return globalForSession._firegroomSessionSecret;
+}
+
+export function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPasswordScrypt(password: string, storedHash: string): boolean {
+  const [salt, expectedHex] = storedHash.split(':');
+  if (!salt || !expectedHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+export function signAdminSessionToken(email: string): string {
+  const exp = Date.now() + 1000 * 60 * 60 * 12; // 12h
+  const payload = Buffer.from(JSON.stringify({ email, role: 'admin', exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  return `fg_admin.${payload}.${sig}`;
+}
+
+export function verifyAdminSessionToken(token: string): { email: string; uid: string } | null {
+  if (!token.startsWith('fg_admin.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const payload = parts[1];
+  const sig = parts[2];
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(payload)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      email: string;
+      role: string;
+      exp: number;
+    };
+    if (!parsed.exp || Date.now() > parsed.exp || parsed.role !== 'admin') {
+      return null;
+    }
+    return { email: parsed.email, uid: `admin:${parsed.email}` };
+  } catch {
+    return null;
+  }
+}
+
+export interface VerifiedAdmin {
+  uid: string;
+  email: string;
+}
+
+export async function verifyAdminRequest(req: Request): Promise<VerifiedAdmin | null> {
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) return null;
+
+  // 1. Check server-signed admin session token (claimed/env passcode flow)
+  const sessionAdmin = verifyAdminSessionToken(token);
+  if (sessionAdmin) {
+    return sessionAdmin;
+  }
+
+  // 2. Verify Firebase ID token
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    const email = (decoded.email ?? '').toLowerCase();
+    if (!email) return null;
+
+    // Upsert user record
+    await db
+      .insert(users)
+      .values({ uid: decoded.uid, email, role: 'admin' })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: { email },
+      });
+
+    return { uid: decoded.uid, email };
+  } catch {
+    return null;
+  }
+}
+
+export async function isAdminSetupClaimed(): Promise<{
+  envConfigured: boolean;
+  claimed: boolean;
+  claimedEmail: string | null;
+}> {
+  const rows = await db.select().from(adminCredentials).limit(1);
+  if (rows.length > 0) {
+    return { envConfigured: false, claimed: true, claimedEmail: rows[0].email };
+  }
+  const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
+  if (envPasscode && !envPasscode.startsWith('MY_')) {
+    return { envConfigured: true, claimed: true, claimedEmail: null };
+  }
+  return { envConfigured: false, claimed: false, claimedEmail: null };
+}
+
+export async function ensureAdminUserRecord(uid: string, email: string) {
+  await db
+    .insert(users)
+    .values({ uid, email, role: 'admin' })
+    .onConflictDoUpdate({
+      target: users.uid,
+      set: { email },
+    });
+}
+
+export async function getAdminCredentialByEmail(email: string) {
+  const rows = await db
+    .select()
+    .from(adminCredentials)
+    .where(eq(adminCredentials.email, email.toLowerCase()))
+    .limit(1);
+  return rows[0] ?? null;
+}

@@ -1,0 +1,87 @@
+name: FireGroom CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npx tsx --test src/lib/booking-logic.test.ts
+
+      - name: Lint codebase
+        run: npm run lint
+
+      - name: Typecheck & Next.js build
+        run: npm run build
+        env:
+          SQL_HOST: localhost
+          SQL_USER: firegroom
+          SQL_PASSWORD: ci_placeholder_password
+          SQL_DB_NAME: firegroom
+
+  deploy-aws-ecs:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+      - name: Login to Amazon ECR
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push Docker image to ECR
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        id: build-image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: firegroom-web
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          echo "image=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_OUTPUT
+
+      - name: Update ECS task definition & deploy
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        id: task-def
+        with:
+          task-definition: deploy/aws/ecs-task-definition.json
+          container-name: firegroom-web
+          image: ${{ steps.build-image.outputs.image }}
+
+      - name: Deploy Amazon ECS service
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/amazon-ecs-deploy-service-stabilization@v1
+        with:
+          task-definition: ${{ steps.task-def.outputs.task-definition }}
+          service: firegroom-service
+          cluster: firegroom-cluster
+          wait-for-service-stability: true

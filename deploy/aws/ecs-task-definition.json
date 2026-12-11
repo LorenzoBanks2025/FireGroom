@@ -1,0 +1,40 @@
+{
+  "family": "firegroom-web",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "firegroom-web",
+      "image": "<ACCOUNT_ID>.dkr.ecr.us-west-2.amazonaws.com/firegroom-web:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 3000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "SQL_PORT", "value": "5432" },
+        { "name": "SQL_DB_NAME", "value": "firegroom" },
+        { "name": "SQL_SSL", "value": "true" }
+      ],
+      "secrets": [
+        { "name": "SQL_HOST", "valueFrom": "arn:aws:secretsmanager:us-west-2:<ACCOUNT_ID>:secret:firegroom/rds-host" },
+        { "name": "SQL_USER", "valueFrom": "arn:aws:secretsmanager:us-west-2:<ACCOUNT_ID>:secret:firegroom/rds-user" },
+        { "name": "SQL_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-west-2:<ACCOUNT_ID>:secret:firegroom/rds-password" },
+        { "name": "ADMIN_PASSCODE", "valueFrom": "arn:aws:secretsmanager:us-west-2:<ACCOUNT_ID>:secret:firegroom/admin-passcode" }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3
+      }
+    }
+  ]
+}

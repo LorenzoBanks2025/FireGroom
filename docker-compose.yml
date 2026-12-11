@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-firegroom}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:-firegroom_dev_password}
+      POSTGRES_DB: ${SQL_DB_NAME:-firegroom}
+    ports:
+      - "5432:5432"
+    volumes:
+      - firegroom_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-firegroom} -d ${SQL_DB_NAME:-firegroom}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      SQL_HOST: db
+      SQL_PORT: "5432"
+      SQL_USER: ${SQL_USER:-firegroom}
+      SQL_PASSWORD: ${SQL_PASSWORD:-firegroom_dev_password}
+      SQL_DB_NAME: ${SQL_DB_NAME:-firegroom}
+      SQL_SSL: "false"
+      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+
+volumes:
+  firegroom_pgdata:
