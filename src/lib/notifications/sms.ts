@@ -9,6 +9,23 @@ export interface SmsResult {
 }
 
 import { getSecret } from '../secrets.ts';
+import { db } from '../../db/index.ts';
+import { siteSettings } from '../../db/schema.ts';
+import type { MessagingConfig } from '../types.ts';
+
+/** The sender number from the admin panel, used when no key is set. */
+async function settingsSenderNumber(): Promise<string> {
+  try {
+    const [row] = await db
+      .select({ messagingConfig: siteSettings.messagingConfig })
+      .from(siteSettings)
+      .limit(1);
+    const config = row?.messagingConfig as MessagingConfig | undefined;
+    return config?.smsFromNumber?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
 
 export async function isSmsConfigured(): Promise<boolean> {
   const values = await Promise.all([
@@ -26,19 +43,28 @@ export async function sendSms({
   to: string;
   body: string;
 }): Promise<SmsResult> {
-  const [sid, token, from] = await Promise.all([
+  const [sid, token, secretFrom] = await Promise.all([
     getSecret('TWILIO_ACCOUNT_SID'),
     getSecret('TWILIO_AUTH_TOKEN'),
     getSecret('TWILIO_FROM_NUMBER'),
   ]);
-  if (!sid || !token || !from) {
+  if (!sid || !token) {
     return {
       status: 'skipped',
-      error: 'SMS is not configured (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER).',
+      error: 'SMS is not configured (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN).',
     };
   }
   if (!to) {
     return { status: 'failed', error: 'Missing recipient phone number.' };
+  }
+
+  // The environment value wins. Otherwise use the number in the admin panel.
+  const from = secretFrom ?? ((await settingsSenderNumber()) || null);
+  if (!from) {
+    return {
+      status: 'skipped',
+      error: 'SMS is not configured (TWILIO_FROM_NUMBER or the Sender Number setting).',
+    };
   }
 
   const params = new URLSearchParams({ To: to, From: from, Body: body });

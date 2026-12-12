@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { adminAuth } from './firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { adminCredentials, users } from '../db/schema.ts';
 
@@ -42,9 +41,11 @@ export function verifyPasswordScrypt(password: string, storedHash: string): bool
   return crypto.timingSafeEqual(derived, expected);
 }
 
-export function signAdminSessionToken(email: string): string {
+export function signAdminSessionToken(email: string, sessionVersion = 0): string {
   const exp = Date.now() + 1000 * 60 * 60 * 12; // 12h
-  const payload = Buffer.from(JSON.stringify({ email, role: 'admin', exp })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ email, role: 'admin', exp, v: sessionVersion }),
+  ).toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSessionSecret())
     .update(payload)
@@ -52,7 +53,9 @@ export function signAdminSessionToken(email: string): string {
   return `fg_admin.${payload}.${sig}`;
 }
 
-export function verifyAdminSessionToken(token: string): { email: string; uid: string } | null {
+export function verifyAdminSessionToken(
+  token: string,
+): { email: string; uid: string; version: number } | null {
   if (!token.startsWith('fg_admin.')) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -72,11 +75,16 @@ export function verifyAdminSessionToken(token: string): { email: string; uid: st
       email: string;
       role: string;
       exp: number;
+      v?: number;
     };
     if (!parsed.exp || Date.now() > parsed.exp || parsed.role !== 'admin') {
       return null;
     }
-    return { email: parsed.email, uid: `admin:${parsed.email}` };
+    return {
+      email: parsed.email,
+      uid: `admin:${parsed.email}`,
+      version: Number(parsed.v ?? 0),
+    };
   } catch {
     return null;
   }
@@ -87,6 +95,10 @@ export interface VerifiedAdmin {
   email: string;
 }
 
+/**
+ * Only the server-signed session token from /admin is accepted. The studio
+ * owns its own sign-in, so no outside identity provider is involved.
+ */
 export async function verifyAdminRequest(req: Request): Promise<VerifiedAdmin | null> {
   const authHeader = req.headers.get('authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -95,31 +107,19 @@ export async function verifyAdminRequest(req: Request): Promise<VerifiedAdmin | 
   const token = authHeader.slice('Bearer '.length).trim();
   if (!token) return null;
 
-  // 1. Check server-signed admin session token (claimed/env passcode flow)
-  const sessionAdmin = verifyAdminSessionToken(token);
-  if (sessionAdmin) {
-    return sessionAdmin;
-  }
+  const session = verifyAdminSessionToken(token);
+  if (!session) return null;
 
-  // 2. Verify Firebase ID token
+  // A password reset raises the stored version, so every token handed out
+  // before the reset stops working.
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email ?? '').toLowerCase();
-    if (!email) return null;
-
-    // Upsert user record
-    await db
-      .insert(users)
-      .values({ uid: decoded.uid, email, role: 'admin' })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email },
-      });
-
-    return { uid: decoded.uid, email };
+    const cred = await getAdminCredentialByEmail(session.email);
+    if (cred && (cred.sessionVersion ?? 0) !== session.version) return null;
   } catch {
     return null;
   }
+
+  return { uid: session.uid, email: session.email };
 }
 
 export async function isAdminSetupClaimed(): Promise<{

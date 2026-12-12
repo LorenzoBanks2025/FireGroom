@@ -11,8 +11,11 @@ import {
   Layout,
   LogOut,
   Mail,
+  DatabaseBackup,
   Palette,
+  ScrollText,
   Settings,
+  ShieldCheck,
   Sliders,
   Sparkles,
   TrendingUp,
@@ -37,6 +40,9 @@ import RevenueFinanceTab from './RevenueFinanceTab.tsx';
 import StudioConfigTab from './StudioConfigTab.tsx';
 import BrandingTab from './BrandingTab.tsx';
 import SecretsTab from './SecretsTab.tsx';
+import SecurityTab from './SecurityTab.tsx';
+import AuditLogTab from './AuditLogTab.tsx';
+import SystemTab from './SystemTab.tsx';
 import Preloader from '../ui/Preloader.tsx';
 import { THEME_LIST } from '../../lib/themes.ts';
 import { adminLogoFontStack, normalizeAdminBranding } from '../../lib/branding.ts';
@@ -61,7 +67,10 @@ type AdminTab =
   | 'services'
   | 'business'
   | 'branding'
-  | 'secrets';
+  | 'secrets'
+  | 'security'
+  | 'audit'
+  | 'system';
 
 interface OverviewPayload {
   settings: SiteSettingsData;
@@ -134,6 +143,9 @@ const NAV_GROUPS: Array<{
     heading: 'System',
     items: [
       { id: 'secrets', label: 'API Keys & Secrets', icon: KeyRound },
+      { id: 'security', label: 'Sign-In Security', icon: ShieldCheck },
+      { id: 'audit', label: 'Audit log', icon: ScrollText },
+      { id: 'system', label: 'Backups & Error Log', icon: DatabaseBackup },
     ],
   },
 ];
@@ -476,6 +488,12 @@ export default function AdminWorkspace({
           {activeTab === 'secrets' && (
             <SecretsTab bearerToken={bearerToken} />
           )}
+
+          {activeTab === 'security' && <SecurityTab bearerToken={bearerToken} />}
+
+          {activeTab === 'audit' && <AuditLogTab bearerToken={bearerToken} />}
+
+          {activeTab === 'system' && <SystemTab bearerToken={bearerToken} />}
         </main>
       </div>
     </div>

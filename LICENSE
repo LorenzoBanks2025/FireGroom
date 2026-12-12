@@ -1,0 +1,29 @@
+FireGroom — Proprietary Licence
+
+Copyright (c) 2026 FireGroom. All rights reserved.
+
+This software is licensed, not sold. The buyer of one licence receives these
+rights:
+
+1. Run one installation of FireGroom for one grooming studio. That install may
+   serve one business, its staff and its customers.
+2. Copy the source for backup, staging or disaster recovery of that same
+   studio. Only one production install may run under one licence.
+3. Change the source for that studio's own use.
+
+These rights do not allow the buyer to:
+
+1. Sell, sublicense, rent, lend or give away the source, in whole or in part.
+2. Run the software as a hosted service for other businesses.
+3. Remove or hide this licence, the copyright notice, or the version metadata.
+4. Publish the source in a public repository.
+
+No warranty. The software is provided "as is", without warranty of any kind,
+express or implied, including but not limited to the warranties of
+merchantability, fitness for a particular purpose and non-infringement.
+
+In no event shall the copyright holder be liable for any claim, damages or
+other liability, whether in an action of contract, tort or otherwise, arising
+from, out of or in connection with the software or the use of the software.
+
+Each extra studio needs its own licence and its own installation.

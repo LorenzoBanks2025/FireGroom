@@ -105,6 +105,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Site settings are missing.' }, { status: 500 });
     }
 
+    // Keep the mail sender in step with the studio, so confirmations work as
+    // soon as the studio adds its email key.
+    const messaging = {
+      ...(settings.messagingConfig as Record<string, unknown>),
+      fromEmail: email,
+      fromName: businessName,
+    };
+
     const [updated] = await db
       .update(siteSettings)
       .set({
@@ -115,6 +123,7 @@ export async function POST(req: Request) {
         email,
         timezone,
         currency: currency || 'USD',
+        messagingConfig: messaging,
         adminBranding: branding,
         updatedAt: new Date(),
       })

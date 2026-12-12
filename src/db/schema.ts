@@ -21,6 +21,11 @@ export const adminCredentials = pgTable('admin_credentials', {
   id: serial('id').primaryKey(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  // Two-factor sign-in is off until the admin confirms a code from the app.
+  totpSecret: text('totp_secret'),
+  totpEnabledAt: timestamp('totp_enabled_at'),
+  // A password reset raises this number, which ends every older session.
+  sessionVersion: integer('session_version').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -30,6 +35,27 @@ export const adminPasswordResets = pgTable('admin_password_resets', {
   tokenHash: text('token_hash').notNull().unique(),
   expiresAt: timestamp('expires_at').notNull(),
   usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const uploadedFiles = pgTable('uploaded_files', {
+  name: text('name').primaryKey(),
+  contentType: text('content_type').notNull(),
+  byteSize: integer('byte_size').notNull(),
+  // The image bytes as base64 text. One studio sends few images, so the
+  // database is a safe home and every backup already includes them.
+  data: text('data').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const errorLogs = pgTable('error_logs', {
+  id: serial('id').primaryKey(),
+  level: text('level').notNull().default('error'),
+  message: text('message').notNull(),
+  stack: text('stack').notNull().default(''),
+  route: text('route').notNull().default(''),
+  method: text('method').notNull().default(''),
+  digest: text('digest').notNull().default(''),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -144,6 +170,21 @@ export const bookings = pgTable('bookings', {
   nextOccurrenceDate: text('next_occurrence_date').notNull().default(''),
   paymentGateway: text('payment_gateway').notNull(),
   paymentStatus: text('payment_status').notNull().default('paid'),
+  // What the provider actually took. A smaller amount means a deposit.
+  amountPaidCents: integer('amount_paid_cents').notNull().default(0),
+  // The provider id used for a refund: intent, capture, transaction or payment id.
+  paymentReference: text('payment_reference').notNull().default(''),
+  // Money held but not yet taken from the card, charged at pickup.
+  amountAuthorizedCents: integer('amount_authorized_cents').notNull().default(0),
+  authorizedAt: timestamp('authorized_at'),
+  refundedCents: integer('refunded_cents').notNull().default(0),
+  refundReference: text('refund_reference').notNull().default(''),
+  refundedAt: timestamp('refunded_at'),
+  // Why and by whom a visit was cancelled: 'studio' or 'client'.
+  cancelReason: text('cancel_reason').notNull().default(''),
+  cancelledBy: text('cancelled_by').notNull().default(''),
+  // Private key for the client link that cancels or moves the visit.
+  manageToken: text('manage_token').notNull().default(''),
   totalCents: integer('total_cents').notNull(),
   items: jsonb('items').notNull(),
   notes: text('notes').notNull().default(''),
@@ -163,6 +204,39 @@ export const notificationLogs = pgTable('notification_logs', {
   recipient: text('recipient').notNull(),
   subjectOrPreview: text('subject_or_preview').notNull(),
   status: text('status').notNull().default('sent'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** Every provider event we accept, so a resend is handled only once. */
+export const paymentEvents = pgTable('payment_events', {
+  id: serial('id').primaryKey(),
+  provider: text('provider').notNull(),
+  eventId: text('event_id').notNull().unique(),
+  type: text('type').notNull().default(''),
+  bookingCode: text('booking_code').notNull().default(''),
+  status: text('status').notNull().default(''),
+  amountCents: integer('amount_cents').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** Who changed money, prices or keys, and when. */
+export const adminAuditLogs = pgTable('admin_audit_logs', {
+  id: serial('id').primaryKey(),
+  actor: text('actor').notNull(),
+  action: text('action').notNull(),
+  target: text('target').notNull().default(''),
+  detail: jsonb('detail').notNull().default({}),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** One-use codes that unlock 2FA when the phone is lost. */
+export const adminRecoveryCodes = pgTable('admin_recovery_codes', {
+  id: serial('id').primaryKey(),
+  credentialId: integer('credential_id')
+    .references(() => adminCredentials.id, { onDelete: 'cascade' })
+    .notNull(),
+  codeHash: text('code_hash').notNull().unique(),
+  usedAt: timestamp('used_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

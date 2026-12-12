@@ -22,16 +22,25 @@ import {
   renderTemplateString,
   timesOverlap,
 } from '../../../../src/lib/booking-logic.ts';
-import { clientKey, rateLimit } from '../../../../src/lib/rate-limit.ts';
+import { clientKey, rateLimit, rateLimitShared } from '../../../../src/lib/rate-limit.ts';
 import { sendSms } from '../../../../src/lib/notifications/sms.ts';
 import { sendEmail } from '../../../../src/lib/notifications/email.ts';
 import { createCheckoutSession, isStripeConfigured } from '../../../../src/lib/payments/stripe.ts';
+import { createPaypalCheckout } from '../../../../src/lib/payments/paypal.ts';
+import { createCashAppCheckout, isCashAppConfigured } from '../../../../src/lib/payments/cashapp.ts';
+import { createAchCheckout } from '../../../../src/lib/payments/ach.ts';
+import { newManageToken } from '../../../../src/lib/payments/shared.ts';
+import { buildChargePlan } from '../../../../src/lib/payments/plan.ts';
+import { verifyCaptcha } from '../../../../src/lib/captcha.ts';
+import { getSecret } from '../../../../src/lib/secrets.ts';
 import type {
   BookingDogLineItem,
   DogSize,
   MessagingConfig,
   OperatingDay,
+  PaymentConfig,
   PaymentGatewayId,
+  PaymentTiming,
   RecurrenceCadence,
   ServiceItem,
 } from '../../../../src/lib/types.ts';
@@ -50,6 +59,7 @@ const GATEWAY_OPTIONS: PaymentGatewayId[] = [
   'cashapp',
   'authorize_net',
   'ach',
+  'pay_at_studio',
 ];
 
 export const dynamic = 'force-dynamic';
@@ -130,7 +140,9 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const limit = rateLimit(`book:${clientKey(req)}`, 6, 10 * 60_000);
+  // Six visits per caller, sixty for the studio, so a script with a fresh
+  // address on every call cannot fill the calendar.
+  const limit = rateLimitShared('book', clientKey(req), 6, 10 * 60_000, 60);
   if (!limit.ok) {
     return NextResponse.json(
       { error: 'Too many booking attempts. Please wait a few minutes.' },
@@ -148,6 +160,8 @@ export async function POST(req: Request) {
       appointmentTime?: string;
       recurrence?: RecurrenceCadence;
       paymentGateway?: PaymentGatewayId;
+      /** Token from the Cloudflare Turnstile widget, when it is switched on. */
+      captchaToken?: string;
       notes?: string;
       dogs?: Array<{
         name: string;
@@ -169,6 +183,15 @@ export async function POST(req: Request) {
     const recurrence: RecurrenceCadence = body.recurrence ?? 'none';
     const paymentGateway: PaymentGatewayId = body.paymentGateway ?? 'stripe';
     const bookingDogs = body.dogs ?? [];
+
+    // The bot check shuts out scripted bookings. It stays off until the studio
+    // saves the Turnstile keys, so the form always works.
+    if (!(await verifyCaptcha(body.captchaToken ?? null))) {
+      return NextResponse.json(
+        { error: 'Please finish the quick bot check and try again.' },
+        { status: 400 },
+      );
+    }
 
     if (!ownerName || !ownerEmail || !ownerPhone) {
       return NextResponse.json(
@@ -231,6 +254,70 @@ export async function POST(req: Request) {
     }
 
     const [settingsRow] = await db.select().from(siteSettings).limit(1);
+
+    // Only the methods this studio turned on are accepted.
+    const paymentCfg = settingsRow?.paymentConfig as PaymentConfig | undefined;
+    const enabledGateways = new Set(
+      Object.entries(paymentCfg?.gateways ?? {})
+        .filter(([, cfg]) => Boolean(cfg?.enabled))
+        .map(([id]) => id),
+    );
+    if (paymentGateway !== 'pay_at_studio' && !enabledGateways.has(paymentGateway)) {
+      return NextResponse.json(
+        { error: 'That payment method is not available. Please choose another one.' },
+        { status: 400 },
+      );
+    }
+    // One money rule for the whole app: the studio picks the timing, and the
+    // gateway decides if it can hold money until pickup.
+    const plan = buildChargePlan({
+      gateway: paymentGateway,
+      timing: (paymentCfg?.paymentTiming ?? 'pay_now') as PaymentTiming,
+      depositPercent: Number(paymentCfg?.depositPercent ?? 0),
+      totalCents: calc.finalTotalCents,
+      currency: settingsRow?.currency ?? 'USD',
+    });
+    const depositPercent = plan.depositPercent;
+    const chargeCents = plan.amountCents;
+    const paymentKind: 'full' | 'deposit' = plan.mode === 'deposit' ? 'deposit' : 'full';
+
+    // A method with no charge at booking needs no keys. Any other method needs
+    // its keys before the booking is written, so the studio never holds a
+    // booking it cannot collect.
+    const gatewayReady: Record<string, boolean> = { pay_at_studio: true };
+    if (plan.mode !== 'none' && paymentGateway === 'stripe') {
+      gatewayReady.stripe = await isStripeConfigured();
+    }
+    if (plan.mode !== 'none' && (paymentGateway === 'paypal' || paymentGateway === 'venmo')) {
+      const [paypalId, paypalSecret] = await Promise.all([
+        getSecret('PAYPAL_CLIENT_ID'),
+        getSecret('PAYPAL_CLIENT_SECRET'),
+      ]);
+      gatewayReady.paypal = Boolean(paypalId && paypalSecret);
+      gatewayReady.venmo = gatewayReady.paypal;
+    }
+    if (plan.mode !== 'none' && paymentGateway === 'authorize_net') {
+      const [loginId, transactionKey] = await Promise.all([
+        getSecret('AUTHORIZE_NET_API_LOGIN_ID'),
+        getSecret('AUTHORIZE_NET_TRANSACTION_KEY'),
+      ]);
+      gatewayReady.authorize_net = Boolean(loginId && transactionKey);
+    }
+    if (plan.mode !== 'none' && paymentGateway === 'cashapp') {
+      gatewayReady.cashapp = await isCashAppConfigured();
+    }
+    if (plan.mode !== 'none' && paymentGateway === 'ach') {
+      gatewayReady.ach = Boolean(await getSecret('GOCARDLESS_ACCESS_TOKEN'));
+    }
+    if (plan.mode !== 'none' && gatewayReady[paymentGateway] === false) {
+      return NextResponse.json(
+        {
+          error:
+            'That payment method is not ready yet. Please choose another one or call the studio.',
+        },
+        { status: 503 },
+      );
+    }
     const now = getZonedNow(settingsRow?.timezone ?? 'UTC');
     const hoursAhead = hoursUntilAppointment(appointmentDate, appointmentTime, now);
     if (hoursAhead < 0) {
@@ -312,19 +399,30 @@ export async function POST(req: Request) {
 
     for (let i = 0; i < bookingDogs.length; i++) {
       const d = bookingDogs[i];
-      const [insertedDog] = await db
-        .insert(dogs)
-        .values({
-          clientId: client.id,
-          name: d.name.trim(),
-          breed: d.breed.trim(),
-          size: d.size || 'medium',
-          weightLbs: Number(d.weightLbs) || 25,
-          coatType: d.coatType?.trim() || 'Double Coat',
-          vaccinated: true,
-          notes: d.notes?.trim() || '',
-        })
-        .returning();
+      const dogName = d.name.trim();
+      const dogValues = {
+        name: dogName,
+        breed: d.breed.trim(),
+        size: d.size || 'medium',
+        weightLbs: Number(d.weightLbs) || 25,
+        coatType: d.coatType?.trim() || 'Double Coat',
+        notes: d.notes?.trim() || '',
+      };
+
+      // A returning client keeps one record per dog instead of a new copy.
+      const clientDogs = await db
+        .select()
+        .from(dogs)
+        .where(eq(dogs.clientId, client.id));
+      const knownDog = clientDogs.find(
+        (row) => row.name.trim().toLowerCase() === dogName.toLowerCase(),
+      );
+      const [savedDog] = knownDog
+        ? await db.update(dogs).set(dogValues).where(eq(dogs.id, knownDog.id)).returning()
+        : await db
+            .insert(dogs)
+            .values({ clientId: client.id, vaccinated: true, ...dogValues })
+            .returning();
 
       const mainSvc = byId.get(Number(d.serviceId))!;
       const addonIds = (d.addonIds ?? []).map(Number);
@@ -333,13 +431,13 @@ export async function POST(req: Request) {
         .filter((a): a is ServiceItem => Boolean(a));
 
       lineItems.push({
-        dogId: insertedDog.id,
-        dogName: insertedDog.name,
-        breed: insertedDog.breed,
-        size: d.size || 'medium',
-        weightLbs: insertedDog.weightLbs,
-        coatType: insertedDog.coatType,
-        notes: insertedDog.notes,
+        dogId: savedDog.id,
+        dogName: savedDog.name,
+        breed: savedDog.breed,
+        size: (savedDog.size as DogSize) || 'medium',
+        weightLbs: savedDog.weightLbs,
+        coatType: savedDog.coatType,
+        notes: savedDog.notes,
         serviceId: mainSvc.id,
         serviceName: mainSvc.name,
         addonIds,
@@ -355,12 +453,15 @@ export async function POST(req: Request) {
     const messaging = settingsRow?.messagingConfig as MessagingConfig | undefined;
     const smsEnabled = Boolean(messaging?.sendSmsOnBookingConfirm && client.smsOptIn);
     const emailEnabled = Boolean(messaging?.sendEmailOnBookingConfirm);
+    const manageBase = (process.env['APP_URL'] ?? new URL(req.url).origin).replace(/\/+$/, '');
 
     // Retry when the random code is already taken.
     let bookingCode = '';
+    let manageToken = '';
     let createdBooking: typeof bookings.$inferSelect | undefined;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      bookingCode = `FG-${crypto.randomInt(2000, 9999)}`;
+              bookingCode = `FG-${crypto.randomInt(2000, 9999)}`;
+        manageToken = newManageToken();
       try {
         [createdBooking] = await db
           .insert(bookings)
@@ -376,6 +477,8 @@ export async function POST(req: Request) {
         paymentGateway,
         paymentStatus: 'pending',
         totalCents: calc.finalTotalCents,
+        // The private key for the client cancel or move link.
+        manageToken,
         items: lineItems,
         notes: (body.notes ?? '').trim(),
         groomerNotes: '',
@@ -393,6 +496,8 @@ export async function POST(req: Request) {
     if (!createdBooking) {
       throw new Error('Could not allocate a booking code.');
     }
+
+    const manageUrl = `${manageBase}/booking/manage?t=${encodeURIComponent(manageToken)}`;
 
     const dogNames = lineItems.map((l) => l.dogName).join(' & ');
     const templateVars = {
@@ -426,6 +531,8 @@ export async function POST(req: Request) {
         `Date: ${appointmentDate} at ${appointmentTime}`,
         `Booking code: ${bookingCode}`,
         '',
+        `Change or cancel this visit: ${manageUrl}`,
+        '',
         `See you soon, ${settingsRow?.businessName ?? 'FireGroom'}`,
       ].join('\n');
       const result = await sendEmail({
@@ -451,19 +558,77 @@ export async function POST(req: Request) {
         .where(eq(bookings.id, createdBooking.id));
     }
 
-    // Card payments go to Stripe Checkout. The webhook marks the booking paid.
+    // Hosted checkouts. The client pays on the provider page and the booking
+    // turns paid, or holds the money, when the provider confirms it.
     let checkoutUrl: string | null = null;
-    if (paymentGateway === 'stripe' && (await isStripeConfigured())) {
+    const gatewayMode = paymentCfg?.gateways?.[paymentGateway]?.mode ?? 'live';
+    const sandbox = gatewayMode === 'sandbox';
+    const origin = new URL(req.url).origin;
+    const gatewayRequest = {
+      bookingCode,
+      amountCents: chargeCents,
+      currency: settingsRow?.currency ?? 'USD',
+      description: `${lineItems.map((i) => i.serviceName).join(' + ')} for ${dogNames}`,
+      customerEmail: client.email,
+      origin,
+      sandbox,
+      authorizeOnly: plan.mode === 'authorize',
+    };
+
+    if (plan.mode === 'none') {
+      // Nothing is charged now. The studio takes the money at pickup.
+      checkoutUrl = null;
+    } else if (paymentGateway === 'paypal' || paymentGateway === 'venmo') {
+      checkoutUrl = await createPaypalCheckout(gatewayRequest);
+    } else if (paymentGateway === 'authorize_net') {
+      // The hosted form token lives for 15 minutes, so it is made on click.
+      checkoutUrl = `${origin}/api/payments/authorize-net/start?code=${encodeURIComponent(bookingCode)}&amount=${chargeCents}${sandbox ? '&sandbox=1' : ''}${plan.mode === 'authorize' ? '&auth=1' : ''}`;
+    } else if (paymentGateway === 'cashapp') {
+      checkoutUrl = await createCashAppCheckout(gatewayRequest);
+    } else if (paymentGateway === 'ach') {
+      checkoutUrl = await createAchCheckout(gatewayRequest);
+    }
+
+    if (paymentGateway === 'stripe' && plan.mode !== 'none') {
       const session = await createCheckoutSession({
         bookingId: createdBooking.id,
         bookingCode,
-        amountCents: calc.finalTotalCents,
+        amountCents: chargeCents,
+        paymentKind,
+        authorizeOnly: plan.mode === 'authorize',
         currency: settingsRow?.currency ?? 'USD',
-        description: `${lineItems.map((i) => i.serviceName).join(' + ')} for ${dogNames}`,
+        description:
+          plan.mode === 'deposit'
+            ? `${depositPercent}% deposit for ${lineItems.map((i) => i.serviceName).join(' + ')}`
+            : `${lineItems.map((i) => i.serviceName).join(' + ')} for ${dogNames}`,
         customerEmail: client.email,
         origin: new URL(req.url).origin,
       });
-      checkoutUrl = session?.url ?? null;
+      if (!session) {
+        return NextResponse.json(
+          {
+            error:
+              'The card payment could not start. Please choose another payment method or call the studio.',
+          },
+          { status: 502 },
+        );
+      }
+      checkoutUrl = session.url;
+    }
+
+    if (plan.mode !== 'none' && paymentGateway !== 'pay_at_studio' && !checkoutUrl) {
+      // Free the slot instead of holding a booking that can never be paid.
+      await db
+        .update(bookings)
+        .set({ status: 'cancelled', updatedAt: new Date() })
+        .where(eq(bookings.id, createdBooking.id));
+      return NextResponse.json(
+        {
+          error:
+            'The payment page could not open. Please try again, choose another payment method, or call the studio.',
+        },
+        { status: 502 },
+      );
     }
 
     const calendarLinks = buildCalendarSyncLinks({
@@ -486,6 +651,12 @@ export async function POST(req: Request) {
         pricingBreakdown: calc,
         calendarLinks,
         checkoutUrl,
+        manageUrl,
+        paymentPlan: {
+          ...plan,
+          chargeCents: plan.amountCents,
+          paymentKind: plan.mode,
+        },
         notificationsDispatched: {
           sms: smsSent,
           email: emailSent,

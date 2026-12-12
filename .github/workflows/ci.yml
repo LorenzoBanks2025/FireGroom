@@ -52,18 +52,18 @@ jobs:
         with:
           node-version: "22"
 
-      # The repo has no package-lock.json yet, so cache the npm download
-      # folder. The key changes when the lockfile or manifest changes.
+      # Cache the npm download folder. The key changes when the lockfile does.
       - name: Cache npm
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json') }}
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             npm-${{ runner.os }}-
 
+      # Strict install: fails when package.json and package-lock.json differ.
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -72,7 +72,7 @@ jobs:
         run: npx eslint .
 
       - name: Unit tests
-        run: npx tsx --test src/lib/booking-logic.test.ts
+        run: npm test
 
       - name: Production build
         run: npm run build

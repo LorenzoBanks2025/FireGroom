@@ -6,6 +6,8 @@ import { adminCredentials } from '../../../../src/db/schema.ts';
 import { sendEmail } from '../../../../src/lib/notifications/email.ts';
 import { consumeResetToken, issueResetToken } from '../../../../src/lib/password-reset.ts';
 import { ensureSeeded } from '../../../../src/db/seed.ts';
+import { clientKey, rateLimitShared } from '../../../../src/lib/rate-limit.ts';
+import { readSecretValue } from '../../../../src/lib/secrets.ts';
 import {
   ensureAdminUserRecord,
   getAdminCredentialByEmail,
@@ -15,6 +17,8 @@ import {
   verifyAdminRequest,
   verifyPasswordScrypt,
 } from '../../../../src/lib/auth-server.ts';
+import { verifyTotpCode } from '../../../../src/lib/totp.ts';
+import { consumeRecoveryCode } from '../../../../src/lib/recovery-codes.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +39,16 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  // One shared limit per address for login, claim and password reset, so a
+  // script cannot guess passwords or flood the reset mail box.
+  const limit = rateLimitShared('admin-auth', clientKey(req), 20, 10 * 60 * 1000, 200);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: 'Too many attempts. Wait a few minutes and try again.' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
+    );
+  }
+
   try {
     await ensureSeeded();
     const body = (await req.json()) as {
@@ -42,6 +56,9 @@ export async function POST(req: Request) {
       email?: string;
       password?: string;
       token?: string;
+      totp?: string;
+      /** A recovery code may take the place of the 6-digit code. */
+      code?: string;
     };
 
     const action = body.action;
@@ -101,12 +118,20 @@ export async function POST(req: Request) {
         );
       }
 
+      // A reset also turns two-factor off, so a lost phone cannot lock the
+      // studio out, and it ends every session opened before the reset. The
+      // reset link already needs the admin mailbox.
       await db
         .update(adminCredentials)
-        .set({ passwordHash: hashPasswordScrypt(password) })
+        .set({
+          passwordHash: hashPasswordScrypt(password),
+          totpSecret: null,
+          totpEnabledAt: null,
+          sessionVersion: (cred.sessionVersion ?? 0) + 1,
+        })
         .where(eq(adminCredentials.id, cred.id));
 
-      return NextResponse.json({ ok: true, email: cred.email });
+      return NextResponse.json({ ok: true, email: cred.email, twoFactorReset: true });
     }
 
     if (!password || password.length < 6) {
@@ -131,7 +156,7 @@ export async function POST(req: Request) {
         passwordHash,
       });
       await ensureAdminUserRecord(`admin:${email}`, email);
-      const token = signAdminSessionToken(email);
+      const token = signAdminSessionToken(email, 0);
       return NextResponse.json({ token, email });
     }
 
@@ -144,7 +169,46 @@ export async function POST(req: Request) {
             { status: 401 },
           );
         }
-        const token = signAdminSessionToken(cred.email);
+
+        // Second factor: a 6-digit code, or a one-use recovery code when the
+        // phone is lost. Both come in the same field.
+        if (cred.totpEnabledAt) {
+          const secret = readSecretValue(cred.totpSecret);
+          const code = (body.totp ?? body.code ?? '').trim();
+          if (!code) {
+            return NextResponse.json(
+              {
+                error: 'Enter the 6-digit code from your authenticator app.',
+                twoFactorRequired: true,
+                recoveryAllowed: true,
+              },
+              { status: 401 },
+            );
+          }
+
+          const totpOk = Boolean(secret) && verifyTotpCode(secret, code);
+          const usedRecoveryCode = totpOk ? false : await consumeRecoveryCode(cred.id, code);
+
+          if (!totpOk && !usedRecoveryCode) {
+            return NextResponse.json(
+              {
+                error: 'That two-factor code is not valid. Try the next code.',
+                twoFactorRequired: true,
+                recoveryAllowed: true,
+              },
+              { status: 401 },
+            );
+          }
+
+          const token = signAdminSessionToken(cred.email, cred.sessionVersion ?? 0);
+          return NextResponse.json({
+            token,
+            email: cred.email,
+            ...(usedRecoveryCode ? { usedRecoveryCode: true } : {}),
+          });
+        }
+
+        const token = signAdminSessionToken(cred.email, cred.sessionVersion ?? 0);
         return NextResponse.json({ token, email: cred.email });
       }
 
@@ -156,7 +220,7 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: 'Invalid admin passcode.' }, { status: 401 });
         }
         await ensureAdminUserRecord(`admin:${email}`, email);
-        const token = signAdminSessionToken(email);
+        const token = signAdminSessionToken(email, 0);
         return NextResponse.json({ token, email });
       }
 

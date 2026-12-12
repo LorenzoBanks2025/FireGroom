@@ -23,7 +23,9 @@ export type PaymentGatewayId =
   | 'venmo'
   | 'cashapp'
   | 'authorize_net'
-  | 'ach';
+  | 'ach'
+  // Always offered: the client pays at the studio, and the staff marks it paid.
+  | 'pay_at_studio';
 
 export type BookingStatus =
   | 'pending'
@@ -63,10 +65,11 @@ export interface AnalyticsConfig {
 }
 
 export interface MessagingConfig {
-  emailProvider: 'smtp' | 'resend' | 'sendgrid';
+  // Only the providers the app can really call. Resend for email, Twilio for SMS.
+  emailProvider: 'resend';
   fromEmail: string;
   fromName: string;
-  smsProvider: 'twilio' | 'messagebird';
+  smsProvider: 'twilio';
   smsFromNumber: string;
   sendSmsOnBookingConfirm: boolean;
   sendEmailOnBookingConfirm: boolean;
@@ -85,16 +88,40 @@ export interface GatewaySetting {
   instructions: string;
 }
 
+/**
+ * When the studio takes the money.
+ * - pay_now: take a deposit or the full total at booking.
+ * - authorize: hold the full total at booking and charge it at pickup.
+ * - pay_at_pickup: take nothing at booking, charge the full total at pickup.
+ */
+export type PaymentTiming = 'pay_now' | 'authorize' | 'pay_at_pickup';
+
 export interface PaymentConfig {
+  /** Share taken at booking when paymentTiming is 'pay_now'. 0 means full. */
   depositPercent: number;
+  paymentTiming: PaymentTiming;
   gateways: Record<PaymentGatewayId, GatewaySetting>;
 }
 
+/** What the client does at booking, worked out from the studio settings. */
+export interface ChargePlan {
+  timing: PaymentTiming;
+  mode: 'none' | 'deposit' | 'full' | 'authorize';
+  /** Money taken now, or held when mode is 'authorize'. */
+  amountCents: number;
+  depositPercent: number;
+  /** One sentence the client can read. */
+  note: string;
+  /** False when the chosen method cannot hold money for pickup. */
+  holdsFunds: boolean;
+}
+
+/**
+ * The studio subscribes to a private calendar feed in Google Calendar or
+ * Outlook. feedToken is the unguessable part of the feed address.
+ */
 export interface CalendarSyncConfig {
-  googleEnabled: boolean;
-  googleCalendarId: string;
-  outlookEnabled: boolean;
-  outlookCalendarEmail: string;
+  feedToken: string;
   includeClientNotes: boolean;
 }
 
@@ -119,7 +146,10 @@ export type PublicSiteSettings = Pick<
   | 'operatingHours'
   | 'analyticsConfig'
   | 'calendarSyncConfig'
->;
+> & {
+  /** Public Turnstile key. Empty when the studio has no bot check. */
+  turnstileSiteKey?: string;
+};
 
 export type AdminLogoFont = 'display' | 'sans' | 'serif' | 'mono';
 
@@ -271,6 +301,12 @@ export interface BookingRecord {
   paymentGateway: PaymentGatewayId;
   paymentStatus: string;
   totalCents: number;
+  amountPaidCents: number;
+  amountAuthorizedCents: number;
+  refundedCents: number;
+  paymentReference: string;
+  cancelReason: string;
+  cancelledBy: string;
   items: BookingDogLineItem[];
   notes: string;
   groomerNotes: string;

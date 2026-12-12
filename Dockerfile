@@ -3,9 +3,9 @@
 # ---------- Dependencies ----------
 FROM node:22-alpine AS deps
 WORKDIR /app
-COPY package.json package-lock.json* bun.lock* ./
-# The repo may use bun.lock or package-lock.json; install whichever fits.
-RUN npm ci || npm install
+COPY package.json package-lock.json ./
+# Reproducible install from the committed lockfile.
+RUN npm ci
 
 # ---------- Build ----------
 FROM node:22-alpine AS builder
@@ -30,10 +30,10 @@ RUN addgroup -g 1001 -S nodejs \
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
-COPY --from=builder --chown=nextjs:nodejs /app/firebase-applet-config.json ./firebase-applet-config.json
 
-# Uploaded images live outside the image layers; mount a volume here.
-RUN mkdir -p /app/.data/uploads \
+# Uploaded images are stored in the database. This folder keeps scheduled
+# backup files and images saved by older versions; mount a volume here.
+RUN mkdir -p /app/.data/uploads /app/.data/backups \
   && chown -R nextjs:nodejs /app/.data
 
 USER nextjs

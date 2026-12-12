@@ -36,6 +36,44 @@ services:
       SQL_SSL: "false"
       ADMIN_PASSCODE: ${ADMIN_PASSCODE:-}
       APP_URL: ${APP_URL:-http://localhost:3000}
+      # Generate both with: openssl rand -hex 32
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET is required}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?SECRET_ENCRYPTION_KEY is required}
+    volumes:
+      # Backup files, plus images saved by versions before uploads moved
+      # into the database. Both must survive a container rebuild.
+      - firegroom_uploads:/app/.data
+
+  # Nightly database dump with 14-day rotation. No extra service to install.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${SQL_PASSWORD:-firegroom_dev_password}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - firegroom_backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          stamp=$$(date -u +%Y%m%d-%H%M%S)
+          if pg_dump -h db -U "${SQL_USER:-firegroom}" -d "${SQL_DB_NAME:-firegroom}" -Fp \
+             | gzip > /backups/firegroom-$$stamp.sql.gz; then
+            echo "backup $$stamp done"
+          else
+            echo "backup $$stamp failed"
+          fi
+          find /backups -name 'firegroom-*.sql.gz' -mtime +$${BACKUP_RETENTION_DAYS} -delete
+          sleep 86400
+        done
 
 volumes:
   firegroom_pgdata:
+  # Keep this name: an upgrade must reuse the folder that already holds images
+  # from older versions.
+  firegroom_uploads:
+  firegroom_backups:

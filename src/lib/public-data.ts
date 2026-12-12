@@ -3,12 +3,14 @@ import { unstable_cache } from 'next/cache';
 import { db } from '../db/index.ts';
 import { blogPosts, cmsPages, services, siteSettings } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
+import { captchaSiteKey } from './captcha.ts';
 import { toPuckData } from './puck/data.ts';
 import { normalizeAdminBranding } from './branding.ts';
 import type {
   BlogPostItem,
   CmsPageData,
   PaymentConfig,
+  PaymentTiming,
   PublicSiteSettings,
   ServiceItem,
   SiteSettingsData,
@@ -24,6 +26,10 @@ export interface PublicGateway {
 export interface PublicSiteBundle {
   settings: PublicSiteSettings;
   publicGateways: PublicGateway[];
+  /** Share of the total the studio asks for at booking time. 0 means full. */
+  depositPercent: number;
+  /** When the studio takes the money: now, hold for pickup, or at pickup. */
+  paymentTiming: PaymentTiming;
   services: ServiceItem[];
   pages: CmsPageData[];
   posts: BlogPostItem[];
@@ -55,10 +61,7 @@ const FALLBACK_SETTINGS: PublicSiteSettings = {
     trackSchedule: false,
   },
   calendarSyncConfig: {
-    googleEnabled: false,
-    googleCalendarId: '',
-    outlookEnabled: false,
-    outlookCalendarEmail: '',
+    feedToken: '',
     includeClientNotes: false,
   },
 };
@@ -115,14 +118,26 @@ async function loadPublicSiteBundle(): Promise<PublicSiteBundle> {
           id,
           label: cfg.label,
           instructions: cfg.instructions,
-          accountHandle:
-            id === 'venmo' || id === 'cashapp' ? cfg.accountHandle : '',
+          // Every listed method is paid online at the provider, so no handle
+          // is shown. The studio only writes the short instructions.
+          accountHandle: '',
         }))
     : [];
 
+  // The bot check is on only when the studio saved both Turnstile keys.
+  const turnstileSiteKey = await captchaSiteKey();
+
   return {
-    settings: toPublicSettings(settingsRow),
+    settings: { ...toPublicSettings(settingsRow), turnstileSiteKey },
     publicGateways,
+    depositPercent: Math.min(
+      100,
+      Math.max(0, Math.round(Number(rawPayment?.depositPercent ?? 0))),
+    ),
+    paymentTiming:
+      rawPayment?.paymentTiming === 'authorize' || rawPayment?.paymentTiming === 'pay_at_pickup'
+        ? rawPayment.paymentTiming
+        : 'pay_now',
     services: serviceRows as unknown as ServiceItem[],
     pages: pageRows.map((p) => ({
       ...p,
@@ -139,6 +154,8 @@ async function loadPublicSiteBundle(): Promise<PublicSiteBundle> {
 const emptyBundle = (): PublicSiteBundle => ({
   settings: FALLBACK_SETTINGS,
   publicGateways: [],
+  depositPercent: 0,
+  paymentTiming: 'pay_now',
   services: [],
   pages: [],
   posts: [],

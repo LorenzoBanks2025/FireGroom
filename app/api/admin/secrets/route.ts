@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
+import { recordAudit } from '../../../../src/lib/audit.ts';
 import {
   SECRET_DEFINITIONS,
   deleteSecret,
@@ -41,7 +42,8 @@ export async function GET(req: Request) {
 }
 
 export async function PUT(req: Request) {
-  if (!(await requireAdmin(req))) {
+  const admin = await requireAdmin(req);
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -70,6 +72,14 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: 'Could not encrypt the value.' }, { status: 500 });
   }
 
+  // The key name only. The value is never written to the log.
+  await recordAudit({
+    actor: admin.email,
+    action: 'secret.save',
+    target: name,
+    detail: { source: 'database' },
+  });
+
   return NextResponse.json({
     ok: true,
     name,
@@ -79,7 +89,8 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  if (!(await requireAdmin(req))) {
+  const admin = await requireAdmin(req);
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -89,5 +100,6 @@ export async function DELETE(req: Request) {
   }
 
   await deleteSecret(name);
+  await recordAudit({ actor: admin.email, action: 'secret.delete', target: name });
   return NextResponse.json({ ok: true, name, source: await getSecretSource(name) });
 }

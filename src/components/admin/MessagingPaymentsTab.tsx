@@ -1,8 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Check, Save } from 'lucide-react';
-import type { PaymentGatewayId, SiteSettingsData } from '../../lib/types.ts';
+import React, { useEffect, useState } from 'react';
+import { CalendarDays, Check, Copy, RefreshCw, Save } from 'lucide-react';
+import type {
+  GatewaySetting,
+  PaymentGatewayId,
+  PaymentTiming,
+  SiteSettingsData,
+} from '../../lib/types.ts';
 
 interface NotificationLogRow {
   id: number;
@@ -22,6 +27,16 @@ interface MessagingPaymentsTabProps {
   onSettingsUpdated: (next: SiteSettingsData) => void;
 }
 
+const TIMING_HELP: Record<PaymentTiming, string> = {
+  pay_now: 'Take money at booking. With a deposit % the client pays part now.',
+  authorize: 'Hold the full total on the card at booking, then charge it at pickup.',
+  pay_at_pickup: 'Take nothing at booking. The studio charges the full total at pickup.',
+};
+
+function money(cents: number): string {
+  return `$${(Math.max(0, Math.round(cents)) / 100).toFixed(2)}`;
+}
+
 const GATEWAY_ORDER: PaymentGatewayId[] = [
   'stripe',
   'paypal',
@@ -30,6 +45,18 @@ const GATEWAY_ORDER: PaymentGatewayId[] = [
   'authorize_net',
   'ach',
 ];
+
+/** Which secrets each gateway needs. They are saved on the Secrets tab. */
+const GATEWAY_KEY_HINT: Record<PaymentGatewayId, string> = {
+  stripe: 'Keys: STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET (System → API Keys & Secrets).',
+  paypal: 'Keys: PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET. Venmo runs inside this checkout.',
+  venmo: 'Same keys as PayPal. The client picks Venmo on the PayPal page.',
+  cashapp: 'Keys: SQUARE_ACCESS_TOKEN, SQUARE_LOCATION_ID and SQUARE_WEBHOOK_SIGNATURE_KEY.',
+  authorize_net:
+    'Keys: AUTHORIZE_NET_API_LOGIN_ID, AUTHORIZE_NET_TRANSACTION_KEY and AUTHORIZE_NET_SIGNATURE_KEY.',
+  ach: 'Keys: GOCARDLESS_ACCESS_TOKEN and GOCARDLESS_WEBHOOK_SECRET. Scheme is US ACH.',
+  pay_at_studio: 'No keys needed. The studio marks the visit paid.',
+};
 
 export default function MessagingPaymentsTab({
   mode,
@@ -43,11 +70,64 @@ export default function MessagingPaymentsTab({
   const [payments, setPayments] = useState(settings.paymentConfig);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState('');
+  const [copiedFeed, setCopiedFeed] = useState(false);
+  // Which gateways already hold their keys, so a switch never opens a dead end.
+  const [keyStatus, setKeyStatus] = useState<Record<string, boolean> | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    fetch('/api/admin/gateways/status', {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { gateways?: Record<string, boolean> } | null) => {
+        if (live && data?.gateways) setKeyStatus(data.gateways);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [bearerToken]);
+
+  // The feed address is public but unguessable, so only the studio can read it.
+  function makeFeedToken() {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    setCalendarSync((prev) => ({ ...prev, feedToken: token }));
+    setCopiedFeed(false);
+  }
+
+  async function copyFeedUrl() {
+    if (!calendarSync.feedToken) return;
+    const path = `/api/calendar/${calendarSync.feedToken}.ics`;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}${path}`);
+      setCopiedFeed(true);
+    } catch {
+      setCopiedFeed(false);
+    }
+  }
+
+  /** Gateways that are switched on but have no keys saved. */
+  const enabledWithoutKeys = GATEWAY_ORDER.filter(
+    (id) => payments.gateways[id]?.enabled && keyStatus && keyStatus[id] === false,
+  );
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    // A gateway without keys would fail for every client, so stop the save.
+    if (mode === 'payments' && enabledWithoutKeys.length > 0) {
+      setSaved('');
+      setErrorMessage(
+        `Add the keys first for: ${enabledWithoutKeys.join(', ')}. They are on System → API Keys & Secrets.`,
+      );
+      return;
+    }
     setSaving(true);
     setSaved('');
+    setErrorMessage('');
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',
@@ -68,8 +148,12 @@ export default function MessagingPaymentsTab({
         onSettingsUpdated(data.settings);
         setSaved(
           mode === 'messaging'
-            ? 'Saved transactional SMS, email, automated reminder, and calendar sync settings.'
-            : 'Saved payment gateway configurations.',
+            ? 'Saved SMS, email, reminder and calendar feed settings.'
+            : 'Saved payment gateway settings.',
+        );
+      } else {
+        setErrorMessage(
+          typeof data?.error === 'string' ? data.error : 'The settings were not saved.',
         );
       }
     } finally {
@@ -88,8 +172,8 @@ export default function MessagingPaymentsTab({
           </h2>
           <p className="text-xs text-slate-500">
             {mode === 'messaging'
-              ? 'Configure confirmation SMS alerts, automated appointment reminders, and Google/Outlook sync.'
-              : 'Enable and configure Stripe, PayPal, Venmo, Cash App, Authorize.net, and ACH/eCheck.'}
+              ? 'Confirmation SMS and email, the automatic reminder, and the studio calendar feed.'
+              : 'Every online method opens the provider\u2019s own secure page at booking. The client enters the card or bank details there, never here. The keys come from API Keys & Secrets.'}
           </p>
         </div>
         <button
@@ -101,6 +185,12 @@ export default function MessagingPaymentsTab({
           {saving ? 'Saving...' : 'Save Configuration'}
         </button>
       </div>
+
+      {errorMessage && mode === 'payments' && (
+        <div className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-2.5">
+          {errorMessage}
+        </div>
+      )}
 
       {saved && (
         <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-4 py-2.5">
@@ -122,19 +212,12 @@ export default function MessagingPaymentsTab({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     SMS Provider
                   </label>
-                  <select
-                    value={messaging.smsProvider}
-                    onChange={(e) =>
-                      setMessaging({
-                        ...messaging,
-                        smsProvider: e.target.value as 'twilio' | 'messagebird',
-                      })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
-                  >
-                    <option value="twilio">Twilio SMS</option>
-                    <option value="messagebird">MessageBird</option>
-                  </select>
+                  <input
+                    type="text"
+                    readOnly
+                    value="Twilio (only supported provider)"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-slate-50 text-slate-600"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -241,20 +324,12 @@ export default function MessagingPaymentsTab({
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Email Provider
                     </label>
-                    <select
-                      value={messaging.emailProvider}
-                      onChange={(e) =>
-                        setMessaging({
-                          ...messaging,
-                          emailProvider: e.target.value as 'resend' | 'sendgrid' | 'smtp',
-                        })
-                      }
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
-                    >
-                      <option value="resend">Resend</option>
-                      <option value="sendgrid">SendGrid</option>
-                      <option value="smtp">Custom SMTP</option>
-                    </select>
+                    <input
+                      type="text"
+                      readOnly
+                      value="Resend (only supported provider)"
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-slate-50 text-slate-600"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -287,63 +362,67 @@ export default function MessagingPaymentsTab({
 
               <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Google & Outlook Calendar Sync
+                  Studio Calendar Feed
                 </h3>
-                <div className="space-y-3">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={calendarSync.googleEnabled}
-                      onChange={(e) =>
-                        setCalendarSync({
-                          ...calendarSync,
-                          googleEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    Enable Google Calendar Sync
-                  </label>
-                  <input
-                    type="text"
-                    aria-label="Google Calendar ID"
-                    placeholder="studio@firegroom.studio"
-                    value={calendarSync.googleCalendarId}
-                    onChange={(e) =>
-                      setCalendarSync({
-                        ...calendarSync,
-                        googleCalendarId: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
-                  />
+                <p className="text-xs text-slate-500">
+                  Subscribe to this private address in Google Calendar or Outlook. It lists
+                  every booking, so the studio calendar stays in step with the app.
+                </p>
 
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 pt-1">
-                    <input
-                      type="checkbox"
-                      checked={calendarSync.outlookEnabled}
-                      onChange={(e) =>
-                        setCalendarSync({
-                          ...calendarSync,
-                          outlookEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    Enable Microsoft Outlook / Office 365 Sync
-                  </label>
+                {calendarSync.feedToken ? (
+                  <div className="space-y-2">
+                    <code className="block font-mono text-[11px] text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2 break-all">
+                      /api/calendar/{calendarSync.feedToken}.ics
+                    </code>
+                    <p className="text-[11px] text-slate-500">
+                      Add your studio address in front of that path.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyFeedUrl()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50"
+                      >
+                        {copiedFeed ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedFeed ? 'Copied' : 'Copy full link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={makeFeedToken}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Make a new link
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      A new link stops the old one. Press Save Configuration to keep it.
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={makeFeedToken}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-slate-900 rounded-md"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    Create feed link
+                  </button>
+                )}
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 border-t border-slate-100 pt-3">
                   <input
-                    type="email"
-                    aria-label="Outlook Calendar Email"
-                    placeholder="bookings@firegroom.studio"
-                    value={calendarSync.outlookCalendarEmail}
+                    type="checkbox"
+                    checked={calendarSync.includeClientNotes}
                     onChange={(e) =>
                       setCalendarSync({
                         ...calendarSync,
-                        outlookCalendarEmail: e.target.value,
+                        includeClientNotes: e.target.checked,
                       })
                     }
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md"
                   />
-                </div>
+                  Include the client name, phone and notes in the feed
+                </label>
               </section>
             </div>
           </div>
@@ -371,7 +450,15 @@ export default function MessagingPaymentsTab({
                       <td className="py-2.5 pr-4 capitalize">{log.type.replace(/_/g, ' ')}</td>
                       <td className="py-2.5 pr-4 font-mono">{log.recipient}</td>
                       <td className="py-2.5 pr-4 text-slate-700">{log.subjectOrPreview}</td>
-                      <td className="py-2.5 font-semibold text-emerald-700 capitalize">
+                      <td
+                        className={`py-2.5 font-semibold capitalize ${
+                          log.status === 'sent'
+                            ? 'text-emerald-700'
+                            : log.status === 'failed'
+                              ? 'text-red-600'
+                              : 'text-slate-500'
+                        }`}
+                      >
                         {log.status}
                       </td>
                     </tr>
@@ -383,20 +470,97 @@ export default function MessagingPaymentsTab({
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-lg p-5 max-w-sm">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Booking Deposit Percentage (%)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={payments.depositPercent}
-              onChange={(e) =>
-                setPayments({ ...payments, depositPercent: Number(e.target.value) })
-              }
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md tabular-nums"
-            />
+          <div className="bg-white border border-slate-200 rounded-lg p-5 max-w-xl space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                When the studio takes the money
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                This rule applies to every online booking.
+              </p>
+            </div>
+
+            {(() => {
+              const timing: PaymentTiming = payments.paymentTiming ?? 'pay_now';
+              const percent = Math.min(
+                100,
+                Math.max(0, Math.round(Number(payments.depositPercent) || 0)),
+              );
+              const sample = 10_000;
+              const nowCents =
+                timing === 'pay_now'
+                  ? percent > 0 && percent < 100
+                    ? Math.round((sample * percent) / 100)
+                    : sample
+                  : 0;
+
+              return (
+                <>
+                  <select
+                    value={timing}
+                    onChange={(e) =>
+                      setPayments({
+                        ...payments,
+                        paymentTiming: e.target.value as PaymentTiming,
+                      })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white"
+                  >
+                    <option value="pay_now">Charge at booking (deposit or full)</option>
+                    <option value="authorize">
+                      Hold the full total at booking, charge at pickup
+                    </option>
+                    <option value="pay_at_pickup">
+                      Charge nothing now, take the full total at pickup
+                    </option>
+                  </select>
+                  <p className="text-[11px] text-slate-600">{TIMING_HELP[timing]}</p>
+
+                  {timing === 'pay_now' ? (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Deposit share of the total (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={payments.depositPercent}
+                        onChange={(e) =>
+                          setPayments({
+                            ...payments,
+                            depositPercent: Math.min(
+                              100,
+                              Math.max(0, Number(e.target.value) || 0),
+                            ),
+                          })
+                        }
+                        className="w-32 px-3 py-2 text-sm border border-slate-200 rounded-md tabular-nums"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        0 charges the full total at booking. 1 to 99 charges that share
+                        now and leaves the rest for pickup.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+                    {timing === 'authorize'
+                      ? `On a ${money(sample)} visit: ${money(sample)} is held on the card at booking and charged at pickup.`
+                      : timing === 'pay_at_pickup'
+                        ? `On a ${money(sample)} visit: nothing at booking, ${money(sample)} at pickup.`
+                        : `On a ${money(sample)} visit: ${money(nowCents)} at booking, ${money(sample - nowCents)} at pickup.`}
+                  </p>
+
+                  <p className="text-[11px] text-slate-500">
+                    A hold needs a method that can hold money: Stripe, PayPal, Venmo
+                    and Authorize.net. Square (Cash App) and GoCardless (ACH) cannot
+                    hold, so those bookings show nothing now and the studio charges
+                    at pickup.
+                  </p>
+                </>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -429,7 +593,7 @@ export default function MessagingPaymentsTab({
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Environment Mode
+                      Mode
                     </label>
                     <select
                       value={gw.mode}
@@ -438,39 +602,29 @@ export default function MessagingPaymentsTab({
                           ...payments,
                           gateways: {
                             ...payments.gateways,
-                            [gid]: {
-                              ...gw,
-                              mode: e.target.value as 'live' | 'sandbox',
-                            },
+                            [gid]: { ...gw, mode: e.target.value as GatewaySetting['mode'] },
                           },
                         })
                       }
                       className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded bg-white"
                     >
-                      <option value="live">Live Production</option>
-                      <option value="sandbox">Sandbox / Test</option>
+                      <option value="live">Live</option>
+                      <option value="sandbox">Sandbox / test</option>
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Account / Merchant Handle
-                    </label>
-                    <input
-                      type="text"
-                      value={gw.accountHandle}
-                      onChange={(e) =>
-                        setPayments({
-                          ...payments,
-                          gateways: {
-                            ...payments.gateways,
-                            [gid]: { ...gw, accountHandle: e.target.value },
-                          },
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded"
-                    />
-                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    {GATEWAY_KEY_HINT[gid] ?? 'Keys live under System \u2192 API Keys & Secrets.'}
+                  </p>
+
+                  {keyStatus && gw.enabled && keyStatus[gid] === false ? (
+                    <p className="text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                      No keys saved. Bookings with this method fail. Add the keys first,
+                      then switch it on.
+                    </p>
+                  ) : keyStatus && gw.enabled && keyStatus[gid] ? (
+                    <p className="text-[11px] font-semibold text-emerald-700">Keys saved.</p>
+                  ) : null}
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">

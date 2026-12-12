@@ -5,6 +5,7 @@ import { bookings, clients, notificationLogs, siteSettings } from '../../../../s
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
 import { renderTemplateString, timesOverlap } from '../../../../src/lib/booking-logic.ts';
 import { sendSms } from '../../../../src/lib/notifications/sms.ts';
+import { refundBookingPayment } from '../../../../src/lib/payments/refund.ts';
 
 const ALLOWED_STATUSES = [
   'pending',
@@ -14,7 +15,7 @@ const ALLOWED_STATUSES = [
   'rescheduled',
   'cancelled',
 ];
-const ALLOWED_PAYMENT_STATUSES = ['paid', 'pending', 'refunded'];
+const ALLOWED_PAYMENT_STATUSES = ['paid', 'deposit_paid', 'pending', 'refunded'];
 import type { BookingDogLineItem, MessagingConfig } from '../../../../src/lib/types.ts';
 
 export const dynamic = 'force-dynamic';
@@ -108,6 +109,11 @@ export async function PATCH(req: Request) {
       .set(updates)
       .where(eq(bookings.id, booking.id))
       .returning();
+
+    // A cancelled visit must not keep a hold on the client's card.
+    if (body.status === 'cancelled' && booking.paymentStatus === 'authorized') {
+      await refundBookingPayment({ bookingCode: booking.bookingCode });
+    }
 
     if (body.sendReminder) {
       const [settingsRow] = await db.select().from(siteSettings).limit(1);

@@ -2,8 +2,10 @@ name: Release
 
 # Every merge to main is verified, then semantic-release bumps the SemVer
 # version from the Conventional Commit messages, updates CHANGELOG.md and
-# creates the Git tag plus GitHub release. publish.yml builds the image from
-# that tag.
+# creates the Git tag plus GitHub release. The image job then builds the
+# container from the same commit and pushes it to GHCR. Building the image in
+# this run means the tag does not need a personal access token to start a
+# second workflow.
 on:
   push:
     branches: [main]
@@ -16,9 +18,11 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
+  packages: write
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
+  # Placeholder values: verify must not need a reachable database.
   SQL_HOST: localhost
   SQL_PORT: "5432"
   SQL_USER: user
@@ -30,10 +34,12 @@ jobs:
     name: Verify and release
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      # RELEASE_TOKEN is optional. Set it (a fine-grained PAT with contents:
-      # write) so the tag semantic-release pushes also starts publish.yml:
-      # tags made with GITHUB_TOKEN do not trigger other workflows.
+      # RELEASE_TOKEN is optional. A fine-grained PAT with contents: write can
+      # be used so the release commit and tag are pushed by your account. With
+      # the default GITHUB_TOKEN the push still works; only the identity differs.
       - name: Checkout (full history and tags)
         uses: actions/checkout@v4
         with:
@@ -50,12 +56,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json') }}
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             npm-${{ runner.os }}-
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -64,12 +70,87 @@ jobs:
         run: npx eslint .
 
       - name: Unit tests
-        run: npx tsx --test src/lib/booking-logic.test.ts
+        run: npm test
 
       - name: Production build
         run: npm run build
 
+      # @semantic-release/git needs a commit identity. These values are only
+      # used for the "chore(release): x.y.z" commit.
       - name: Semantic release
+        id: semantic
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GIT_AUTHOR_NAME: semantic-release
+          GIT_AUTHOR_EMAIL: semantic-release@users.noreply.github.com
+          GIT_COMMITTER_NAME: semantic-release
+          GIT_COMMITTER_EMAIL: semantic-release@users.noreply.github.com
         run: npx semantic-release
+
+      # semantic-release commits the version bump and tags that commit. Reading
+      # the tag on HEAD tells the image job whether a new release happened.
+      - name: Read release version
+        id: version
+        run: |
+          tag="$(git tag --points-at HEAD --list 'v*' | sort -V | tail -1)"
+          if [ -n "$tag" ]; then
+            echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Release tag on HEAD: ${tag:-none}"
+
+  image:
+    name: Build and push to GHCR
+    needs: release
+    if: needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout released commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: image
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          minor="${VERSION%.*}"
+          major="${VERSION%%.*}"
+          {
+            echo "tags<<EOF"
+            echo "$name:$VERSION"
+            echo "$name:v$VERSION"
+            echo "$name:$minor"
+            echo "$name:$major"
+            echo "$name:latest"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64,linux/arm64

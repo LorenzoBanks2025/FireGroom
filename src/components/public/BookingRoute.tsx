@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import BookingExperience from './BookingExperience.tsx';
 import type {
   DogSize,
+  PaymentTiming,
   PublicSiteSettings,
   ServiceItem,
 } from '../../lib/types.ts';
@@ -24,6 +25,9 @@ export default function BookingRoute(props: {
     instructions: string;
     accountHandle: string;
   }>;
+  /** Money rule from the studio settings. */
+  paymentTiming?: PaymentTiming;
+  depositPercent?: number;
 }) {
   const params = useSearchParams();
   const serviceParam = params.get('service');
@@ -34,6 +38,8 @@ export default function BookingRoute(props: {
       settings={props.settings}
       services={props.services}
       publicGateways={props.publicGateways}
+      paymentTiming={props.paymentTiming}
+      depositPercent={props.depositPercent}
       initialTab={params.get('tab') ?? undefined}
       initialServiceId={serviceParam ? Number(serviceParam) : undefined}
       initialSize={

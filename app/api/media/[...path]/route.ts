@@ -1,40 +1,41 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import { Readable } from 'node:stream';
-import {
-  mediaContentType,
-  resolveUploadFile,
-} from '../../../../src/lib/uploads.ts';
+import { isSafeUploadName, mediaContentType, readUpload } from '../../../../src/lib/uploads.ts';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path: parts } = await params;
-  const filePath = resolveUploadFile(parts ?? []);
-  if (!filePath) {
+  if (!parts || parts.length !== 1) {
     return new Response('Not found', { status: 404 });
   }
 
-  const type = mediaContentType(filePath);
+  const fileName = parts[0];
+  if (!isSafeUploadName(fileName)) {
+    return new Response('Not found', { status: 404 });
+  }
+
+  const type = mediaContentType(fileName);
   if (!type) {
     return new Response('Not found', { status: 404 });
   }
 
-  let size: number;
+  let bytes: Buffer | null;
   try {
-    const info = await stat(filePath);
-    if (!info.isFile()) return new Response('Not found', { status: 404 });
-    size = info.size;
-  } catch {
+    bytes = await readUpload(fileName);
+  } catch (error) {
+    console.error('Media read error:', error);
+    return new Response('Not found', { status: 404 });
+  }
+  if (!bytes) {
     return new Response('Not found', { status: 404 });
   }
 
   const headers = new Headers({
     'Content-Type': type,
-    'Content-Length': String(size),
+    'Content-Length': String(bytes.byteLength),
     'Cache-Control': 'public, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
   });
@@ -43,6 +44,5 @@ export async function GET(
     headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
   }
 
-  const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
-  return new Response(stream, { status: 200, headers });
+  return new Response(new Uint8Array(bytes), { status: 200, headers });
 }

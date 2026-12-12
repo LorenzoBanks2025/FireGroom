@@ -1,10 +1,19 @@
 import crypto from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { uploadedFiles } from '../db/schema.ts';
 
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-export const UPLOAD_DIR = path.join(process.cwd(), '.data', 'uploads');
+/**
+ * Uploads live in the database, not on the server disk. The studio can run
+ * on a container that is replaced at any time, and every backup already
+ * carries the images.
+ */
+export const LEGACY_UPLOAD_DIR =
+  process.env['UPLOAD_DIR'] ?? path.join(process.cwd(), '.data', 'uploads');
 
 const MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
@@ -19,6 +28,8 @@ const EXT_TO_MIME: Record<string, string> = {
   webp: 'image/webp',
   svg: 'image/svg+xml',
 };
+
+const SAFE_NAME = /^[a-z0-9][a-z0-9.-]*\.(png|jpg|webp|svg)$/i;
 
 export class UploadError extends Error {}
 
@@ -69,9 +80,13 @@ export async function saveUploadedImage(file: File): Promise<SavedUpload> {
     throw new UploadError('The file content does not match its image type.');
   }
 
-  await mkdir(UPLOAD_DIR, { recursive: true });
   const fileName = `${Date.now().toString(36)}-${crypto.randomBytes(8).toString('hex')}.${ext}`;
-  await writeFile(path.join(UPLOAD_DIR, fileName), buffer, { flag: 'wx' });
+  await db.insert(uploadedFiles).values({
+    name: fileName,
+    contentType: mime,
+    byteSize: buffer.byteLength,
+    data: buffer.toString('base64'),
+  });
 
   return {
     fileName,
@@ -86,26 +101,28 @@ export function mediaContentType(fileName: string): string | null {
   return EXT_TO_MIME[ext] ?? null;
 }
 
-/**
- * Maps URL parts to a file inside UPLOAD_DIR.
- * Returns null for traversal attempts, nested paths and unknown extensions.
- */
-export function resolveUploadFile(parts: string[]): string | null {
-  if (parts.length !== 1) return null;
-  const fileName = parts[0];
-  if (!fileName || fileName !== path.basename(fileName)) return null;
-  if (!/^[a-z0-9][a-z0-9.-]*\.(png|jpg|webp|svg)$/i.test(fileName)) return null;
-  const fullPath = path.join(UPLOAD_DIR, fileName);
-  const relative = path.relative(UPLOAD_DIR, fullPath);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return null;
-  return fullPath;
+/** True only for a plain file name with an image extension. */
+export function isSafeUploadName(name: string): boolean {
+  if (!name || name !== path.basename(name)) return false;
+  return SAFE_NAME.test(name);
 }
 
+/**
+ * Reads one stored image. Files saved before uploads moved into the database
+ * are still read from the old folder, so an upgraded install keeps working.
+ */
 export async function readUpload(fileName: string): Promise<Buffer | null> {
-  const filePath = resolveUploadFile([fileName]);
-  if (!filePath) return null;
+  if (!isSafeUploadName(fileName)) return null;
+
+  const [row] = await db
+    .select({ data: uploadedFiles.data })
+    .from(uploadedFiles)
+    .where(eq(uploadedFiles.name, fileName))
+    .limit(1);
+  if (row) return Buffer.from(row.data, 'base64');
+
   try {
-    return await readFile(filePath);
+    return await readFile(path.join(LEGACY_UPLOAD_DIR, fileName));
   } catch {
     return null;
   }

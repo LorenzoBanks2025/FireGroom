@@ -6,7 +6,7 @@ import { appSecrets } from '../db/schema.ts';
 export interface SecretDefinition {
   name: string;
   label: string;
-  group: 'Email' | 'SMS' | 'Payments' | 'Platform';
+  group: 'Email' | 'SMS' | 'Payments' | 'Security' | 'Platform';
   required: boolean;
   docsUrl: string;
   help: string;
@@ -56,6 +56,102 @@ export const SECRET_DEFINITIONS: SecretDefinition[] = [
     required: false,
     docsUrl: 'https://console.twilio.com/us1/develop/phone-numbers/manage/incoming',
     help: 'A Twilio number in E.164 format, for example +15035550100.',
+  },
+  {
+    name: 'PAYPAL_CLIENT_ID',
+    label: 'PayPal client ID',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://developer.paypal.com/dashboard/applications',
+    help: 'Pays with PayPal. Venmo also pays through this account at checkout.',
+  },
+  {
+    name: 'PAYPAL_CLIENT_SECRET',
+    label: 'PayPal client secret',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://developer.paypal.com/dashboard/applications',
+    help: 'The secret next to the client ID. Keep it private.',
+  },
+  {
+    name: 'AUTHORIZE_NET_API_LOGIN_ID',
+    label: 'Authorize.net API login ID',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://account.authorize.net/',
+    help: 'Found under Account, API Credentials and Keys.',
+  },
+  {
+    name: 'AUTHORIZE_NET_TRANSACTION_KEY',
+    label: 'Authorize.net transaction key',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://account.authorize.net/',
+    help: 'Pairs with the API login ID. It signs every payment request.',
+  },
+  {
+    name: 'AUTHORIZE_NET_SIGNATURE_KEY',
+    label: 'Authorize.net signature key',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://account.authorize.net/',
+    help: 'Checks the webhook that marks a booking paid.',
+  },
+  {
+    name: 'SQUARE_ACCESS_TOKEN',
+    label: 'Square access token',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://developer.squareup.com/apps',
+    help: 'Takes Cash App Pay and card payments through Square.',
+  },
+  {
+    name: 'SQUARE_LOCATION_ID',
+    label: 'Square location ID',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://developer.squareup.com/apps',
+    help: 'The location that receives the money. Found under Locations.',
+  },
+  {
+    name: 'SQUARE_WEBHOOK_SIGNATURE_KEY',
+    label: 'Square webhook signature key',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://developer.squareup.com/apps',
+    help: 'Checks the webhook that marks a Cash App booking paid.',
+  },
+  {
+    name: 'GOCARDLESS_ACCESS_TOKEN',
+    label: 'GoCardless access token',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://manage.gocardless.com/developers/api-tokens',
+    help: 'Collects bank payments (ACH in the US).',
+  },
+  {
+    name: 'GOCARDLESS_WEBHOOK_SECRET',
+    label: 'GoCardless webhook secret',
+    group: 'Payments',
+    required: false,
+    docsUrl: 'https://manage.gocardless.com/developers/webhooks',
+    help: 'Checks the webhook that marks a bank payment paid.',
+  },
+  {
+    name: 'TURNSTILE_SITE_KEY',
+    label: 'Cloudflare Turnstile site key',
+    group: 'Security',
+    required: false,
+    docsUrl: 'https://dash.cloudflare.com/?to=/:account/turnstile',
+    help: 'Public key for the bot check on the booking form.',
+  },
+  {
+    name: 'TURNSTILE_SECRET_KEY',
+    label: 'Cloudflare Turnstile secret key',
+    group: 'Security',
+    required: false,
+    docsUrl: 'https://dash.cloudflare.com/?to=/:account/turnstile',
+    help: 'Checks the bot token before a booking is saved.',
   },
   {
     name: 'STRIPE_SECRET_KEY',
@@ -142,6 +238,25 @@ function decryptValue(payload: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Encrypts one value with the same key as the service keys. */
+export function encryptSecretValue(plain: string): string | null {
+  return encryptValue(plain);
+}
+
+/** Decrypts a value written by encryptSecretValue. */
+export function decryptSecretValue(payload: string): string | null {
+  return decryptValue(payload);
+}
+
+/**
+ * Reads a value that is encrypted, or one saved as plain text by an older
+ * version. Returns an empty string when the value cannot be read.
+ */
+export function readSecretValue(stored: string | null | undefined): string {
+  if (!stored) return '';
+  return decryptValue(stored) ?? stored;
 }
 
 export function maskSecret(value: string): string {

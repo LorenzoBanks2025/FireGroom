@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { THEMES } from '../../lib/themes.ts';
+import { trackBookingEvent } from '../../lib/analytics-client.ts';
 import BookingStepper, { type BookingStep } from './BookingStepper.tsx';
 import {
   buildCalendarSyncLinks,
@@ -21,10 +22,13 @@ import {
   getServicePriceForSize,
   getZonedNow,
 } from '../../lib/booking-logic.ts';
+import TurnstileWidget from './TurnstileWidget.tsx';
+import { buildChargePlan } from '../../lib/payments/plan.ts';
 import type {
   BookingRecord,
   DogSize,
   PaymentGatewayId,
+  PaymentTiming,
   RecurrenceCadence,
   ServiceItem,
   PublicSiteSettings,
@@ -37,10 +41,21 @@ interface PublicGateway {
   accountHandle: string;
 }
 
+/** Used when the studio has no payment method turned on. */
+const PAY_AT_STUDIO: PublicGateway = {
+  id: 'pay_at_studio',
+  label: 'Pay at the studio',
+  instructions: 'Pay when you arrive. The studio marks the visit paid.',
+  accountHandle: '',
+};
+
 interface BookingExperienceProps {
   settings: PublicSiteSettings;
   services: ServiceItem[];
   publicGateways: PublicGateway[];
+  /** Money rule from the studio settings, when the page can pass it. */
+  paymentTiming?: PaymentTiming;
+  depositPercent?: number;
   initialTab?: string;
   initialServiceId?: number;
   initialSize?: DogSize;
@@ -84,6 +99,8 @@ export default function BookingExperience({
   settings,
   services,
   publicGateways,
+  paymentTiming,
+  depositPercent = 0,
   initialTab = 'book',
   initialServiceId,
   initialSize = 'medium',
@@ -150,11 +167,19 @@ export default function BookingExperience({
   const [smsOptIn, setSmsOptIn] = useState(true);
   const [notes, setNotes] = useState('');
   const [paymentGateway, setPaymentGateway] = useState<PaymentGatewayId>(
-    (publicGateways[0]?.id as PaymentGatewayId) ?? 'stripe',
+    (publicGateways[0]?.id as PaymentGatewayId) ?? 'pay_at_studio',
   );
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  // Bot-check token from Turnstile, and a counter that clears it after a fail.
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaReset, setCaptchaReset] = useState(0);
+
+  function resetCaptcha() {
+    setCaptchaToken('');
+    setCaptchaReset((n) => n + 1);
+  }
   const [step, setStep] = useState(0);
   const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
   const formTopRef = useRef<HTMLDivElement>(null);
@@ -163,6 +188,17 @@ export default function BookingExperience({
     calendarLinks: { googleUrl: string; outlookUrl: string; icsContent: string };
     notificationsDispatched: { sms: boolean; email: boolean };
     checkoutUrl: string | null;
+    paymentPlan?: {
+      timing?: PaymentTiming;
+      mode?: 'none' | 'deposit' | 'full' | 'authorize';
+      amountCents?: number;
+      depositPercent?: number;
+      note?: string;
+      holdsFunds?: boolean;
+      /** Older answers carry these two names. */
+      chargeCents?: number;
+      paymentKind?: string;
+    };
   } | null>(null);
 
   // Manage / Reschedule / Cancel state
@@ -256,6 +292,22 @@ export default function BookingExperience({
       };
     }
   }, [dogs, services]);
+
+  // The studio timing may arrive as a prop or inside the public settings.
+  const studioTiming: PaymentTiming | undefined =
+    paymentTiming ?? (settings as { paymentTiming?: PaymentTiming }).paymentTiming;
+
+  /** What the client does at booking with the current choice. */
+  const chargePlan = useMemo(() => {
+    if (!studioTiming) return null;
+    return buildChargePlan({
+      gateway: paymentGateway,
+      timing: studioTiming,
+      depositPercent,
+      totalCents: totals.finalTotalCents,
+      currency: settings.currency,
+    });
+  }, [studioTiming, paymentGateway, depositPercent, totals.finalTotalCents, settings.currency]);
 
   function addDog() {
     setDogs((prev) => [
@@ -364,6 +416,13 @@ export default function BookingExperience({
       }
     }
 
+    // The bot check runs only when the studio saved a Turnstile key.
+    const needsCaptcha = Boolean(settings.turnstileSiteKey);
+    if (needsCaptcha && !captchaToken) {
+      setFormError('Please finish the quick bot check, then press Confirm.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/public/bookings', {
@@ -379,6 +438,7 @@ export default function BookingExperience({
           recurrence,
           paymentGateway,
           notes,
+          captchaToken: captchaToken || undefined,
           dogs: dogs.map((d) => ({
             name: d.name,
             breed: d.breed,
@@ -394,6 +454,7 @@ export default function BookingExperience({
       const data = await res.json();
       if (!res.ok) {
         setFormError(data.error || 'Unable to submit booking.');
+        resetCaptcha();
         return;
       }
       setConfirmation({
@@ -401,10 +462,16 @@ export default function BookingExperience({
         calendarLinks: data.calendarLinks,
         notificationsDispatched: data.notificationsDispatched,
         checkoutUrl: data.checkoutUrl ?? null,
+        paymentPlan: data.paymentPlan,
+      });
+      trackBookingEvent(settings.analyticsConfig, 'schedule', {
+        valueCents: data.booking.totalCents,
+        currency: settings.currency,
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
       setFormError('Network error submitting booking. Please try again.');
+      resetCaptcha();
     } finally {
       setSubmitting(false);
     }
@@ -608,25 +675,84 @@ export default function BookingExperience({
                   <p className="font-semibold" style={{ color: theme.palette.ink }}>
                     Payment Method
                   </p>
-                  <p className="capitalize" style={{ color: theme.palette.muted }}>
-                    {confirmation.booking.paymentGateway.replace('_', '.')}
+                  <p style={{ color: theme.palette.muted }}>
+                    {publicGateways.find((g) => g.id === confirmation.booking.paymentGateway)
+                      ?.label ??
+                      (confirmation.booking.paymentGateway === 'pay_at_studio'
+                        ? 'Pay at the studio'
+                        : confirmation.booking.paymentGateway.replace(/_/g, ' '))}
                   </p>
                   <p className="text-xs capitalize" style={{ color: theme.palette.muted }}>
-                    Status: {confirmation.booking.paymentStatus}
+                    Status: {confirmation.booking.paymentStatus.replace(/_/g, ' ')}
                   </p>
+                  {(() => {
+                    const plan = confirmation.paymentPlan;
+                    if (!plan) return null;
+                    const mode =
+                      plan.mode ??
+                      (plan.paymentKind === 'deposit'
+                        ? 'deposit'
+                        : plan.paymentKind === 'full'
+                          ? 'full'
+                          : undefined);
+                    const amount = plan.amountCents ?? plan.chargeCents ?? 0;
+                    const total = confirmation.booking.totalCents;
+                    const money = (cents: number) =>
+                      formatCurrencyCents(cents, settings.currency);
+                    const line =
+                      mode === 'deposit'
+                        ? `${money(amount)} deposit paid, ${money(Math.max(0, total - amount))} due at pickup.`
+                        : mode === 'full'
+                          ? `${money(amount)} paid in full.`
+                          : mode === 'authorize'
+                            ? `${money(amount)} held on your card, charged at pickup (not charged yet).`
+                            : mode === 'none'
+                              ? `Nothing paid now, ${money(total)} due at pickup.`
+                              : plan.note;
+                    if (!line) return null;
+                    return (
+                      <p className="text-xs" style={{ color: theme.palette.muted }}>
+                        {line}
+                      </p>
+                    );
+                  })()}
                   {confirmation.checkoutUrl ? (
                     <a
                       href={confirmation.checkoutUrl}
+                      onClick={() =>
+                        trackBookingEvent(
+                          settings.analyticsConfig,
+                          'begin_checkout',
+                          {
+                            valueCents: confirmation.booking.totalCents,
+                            currency: settings.currency,
+                          },
+                        )
+                      }
                       className={`inline-flex items-center justify-center px-4 py-2 text-sm font-semibold text-white ${theme.geometry.buttonClass}`}
                       style={{ backgroundColor: theme.palette.ink }}
                     >
-                      Pay now securely
+                      {confirmation.paymentPlan?.mode === 'authorize'
+                        ? 'Hold the amount securely'
+                        : 'Pay now securely'}
                     </a>
-                  ) : confirmation.booking.paymentStatus !== 'paid' ? (
+                  ) : (
                     <p className="text-xs" style={{ color: theme.palette.muted }}>
-                      Pay at the studio. The studio will mark it paid after your visit.
+                      {(() => {
+                        const gw = publicGateways.find(
+                          (g) => g.id === confirmation.booking.paymentGateway,
+                        );
+                        if (
+                          confirmation.booking.paymentStatus === 'paid' ||
+                          confirmation.booking.paymentStatus === 'deposit_paid'
+                        ) {
+                          return 'Payment received. Thank you.';
+                        }
+                        if (!gw) return 'Pay at the studio when you arrive.';
+                        return `${gw.accountHandle ? `${gw.accountHandle}. ` : ''}${gw.instructions}`;
+                      })()}
                     </p>
-                  ) : null}
+                  )}
                 </div>
               </div>
 
@@ -663,30 +789,26 @@ export default function BookingExperience({
 
               {/* Calendar Sync Actions (Google, Outlook, ICS) */}
               <div className="pt-4 border-t flex flex-wrap items-center gap-3" style={{ borderColor: theme.palette.border }}>
-                {settings.calendarSyncConfig.googleEnabled && (
-                  <a
-                    href={confirmation.calendarLinks.googleUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border ${theme.geometry.buttonClass}`}
-                    style={{ borderColor: theme.palette.border, color: theme.palette.ink }}
-                  >
-                    <Calendar className="w-4 h-4" />
-                    Add to Google Calendar
-                  </a>
-                )}
-                {settings.calendarSyncConfig.outlookEnabled && (
-                  <a
-                    href={confirmation.calendarLinks.outlookUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border ${theme.geometry.buttonClass}`}
-                    style={{ borderColor: theme.palette.border, color: theme.palette.ink }}
-                  >
-                    <Calendar className="w-4 h-4" />
-                    Add to Outlook Calendar
-                  </a>
-                )}
+                <a
+                  href={confirmation.calendarLinks.googleUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border ${theme.geometry.buttonClass}`}
+                  style={{ borderColor: theme.palette.border, color: theme.palette.ink }}
+                >
+                  <Calendar className="w-4 h-4" />
+                  Add to Google Calendar
+                </a>
+                <a
+                  href={confirmation.calendarLinks.outlookUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border ${theme.geometry.buttonClass}`}
+                  style={{ borderColor: theme.palette.border, color: theme.palette.ink }}
+                >
+                  <Calendar className="w-4 h-4" />
+                  Add to Outlook Calendar
+                </a>
                 <button
                   type="button"
                   onClick={() =>
@@ -1213,7 +1335,7 @@ export default function BookingExperience({
                       Select Payment Gateway
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {publicGateways.map((gw) => {
+                      {(publicGateways.length > 0 ? publicGateways : [PAY_AT_STUDIO]).map((gw) => {
                         const selected = paymentGateway === gw.id;
                         return (
                           <button
@@ -1241,6 +1363,21 @@ export default function BookingExperience({
                         );
                       })}
                     </div>
+                    {chargePlan ? (
+                      <div className="space-y-1">
+                        <p className="text-[11px]" style={{ color: theme.palette.muted }}>
+                          {chargePlan.note}
+                        </p>
+                        {studioTiming === 'authorize' &&
+                        !chargePlan.holdsFunds &&
+                        paymentGateway !== 'pay_at_studio' ? (
+                          <p className="text-[11px]" style={{ color: theme.palette.muted }}>
+                            This method cannot hold money for pickup, so you pay at the
+                            studio.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
 
                   <div>
@@ -1436,6 +1573,14 @@ export default function BookingExperience({
                 </section>
                 )}
 
+                {step === BOOKING_STEPS.length - 1 && settings.turnstileSiteKey ? (
+                  <TurnstileWidget
+                    siteKey={settings.turnstileSiteKey}
+                    onToken={(token) => setCaptchaToken(token ?? '')}
+                    resetSignal={captchaReset}
+                  />
+                ) : null}
+
                 {formError && (
                   <p role="alert" className="text-sm font-medium text-red-600">
                     {formError}
@@ -1478,7 +1623,13 @@ export default function BookingExperience({
                         color: theme.palette.accentInk,
                       }}
                     >
-                      {submitting ? 'Confirming Appointment...' : 'Confirm & Book Appointment'}
+                      {submitting
+                        ? 'Confirming Appointment...'
+                        : chargePlan?.mode === 'authorize'
+                          ? 'Authorize & Book Appointment'
+                          : chargePlan?.mode === 'none'
+                            ? 'Book without payment'
+                            : 'Confirm & Book Appointment'}
                     </button>
                   )}
                 </div>

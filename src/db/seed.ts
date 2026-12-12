@@ -72,10 +72,11 @@ async function runSeed(): Promise<void> {
       robotsIndex: true,
     },
     analyticsConfig: {
-      gaMeasurementId: 'G-FIREGROOM01',
-      gaEnabled: true,
+      // Empty until the studio adds its own tag IDs.
+      gaMeasurementId: '',
+      gaEnabled: false,
       gaAnonymizeIp: true,
-      fbPixelId: '984512039481',
+      fbPixelId: '',
       fbPixelEnabled: false,
       trackPageView: true,
       trackInitiateCheckout: true,
@@ -98,58 +99,63 @@ async function runSeed(): Promise<void> {
       confirmEmailSubject: 'Your FireGroom Appointment Is Confirmed ({{code}})',
     },
     paymentConfig: {
-      depositPercent: 25,
+      // When the money is taken: 'pay_now' (deposit or full), 'authorize'
+      // (hold the full total and charge it at pickup) or 'pay_at_pickup'.
+      paymentTiming: 'pay_now',
+      // 0 charges the full total at booking. 1-99 takes that share now.
+      depositPercent: 0,
       gateways: {
         stripe: {
           enabled: true,
           label: 'Credit / Debit Card (Stripe)',
           mode: 'live',
-          accountHandle: 'acct_firegroom_stripe',
-          instructions: 'Instant card checkout with Apple Pay & Google Pay.',
+          accountHandle: '',
+          instructions: 'Pay now by card. Apple Pay and Google Pay appear in checkout.',
         },
+        // Every method below is a hosted checkout: the client pays on the
+        // provider page at booking. Turn on only the ones the studio uses and
+        // save the provider keys under API Keys & Secrets.
         paypal: {
-          enabled: true,
+          enabled: false,
           label: 'PayPal',
           mode: 'live',
-          accountHandle: 'concierge@firegroom.studio',
-          instructions: 'Pay securely via your PayPal wallet.',
+          accountHandle: '',
+          instructions: 'Pay now with PayPal. The booking is held while you pay.',
         },
         venmo: {
-          enabled: true,
+          enabled: false,
           label: 'Venmo',
           mode: 'live',
-          accountHandle: '@FireGroomStudio',
-          instructions: 'Send deposit or full total to @FireGroomStudio with booking code.',
+          accountHandle: '',
+          instructions: 'Pay now with Venmo. Venmo runs inside the PayPal checkout.',
         },
         cashapp: {
-          enabled: true,
-          label: 'Cash App',
+          enabled: false,
+          label: 'Cash App Pay',
           mode: 'live',
-          accountHandle: '$FireGroomPDX',
-          instructions: 'Send payment to $FireGroomPDX and include your booking code.',
+          accountHandle: '',
+          instructions: 'Pay now with Cash App. Card also shows on the Square page.',
         },
         authorize_net: {
-          enabled: true,
-          label: 'Authorize.net Card Processing',
-          mode: 'sandbox',
-          accountHandle: 'authnet_merchant_4419',
-          instructions: 'Card-present and online merchant gateway.',
+          enabled: false,
+          label: 'Card (Authorize.net)',
+          mode: 'live',
+          accountHandle: '',
+          instructions: 'Pay now by card on the secure Authorize.net page.',
         },
         ach: {
-          enabled: true,
-          label: 'ACH / eCheck Bank Transfer',
+          enabled: false,
+          label: 'Bank transfer (ACH)',
           mode: 'live',
-          accountHandle: 'routing_verified_ach',
-          instructions: 'Direct bank transfer with zero card surcharge.',
+          accountHandle: '',
+          instructions: 'Pay now from your bank account. Approval is instant.',
         },
       },
     },
     calendarSyncConfig: {
-      googleEnabled: true,
-      googleCalendarId: 'studio@firegroom.studio',
-      outlookEnabled: true,
-      outlookCalendarEmail: 'bookings@firegroom.studio',
-      includeClientNotes: true,
+      // The studio creates the feed link in the admin panel when it wants one.
+      feedToken: '',
+      includeClientNotes: false,
     },
   });
 

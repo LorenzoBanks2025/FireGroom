@@ -15,6 +15,11 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # Render creates a random value for each of these.
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SECRET_ENCRYPTION_KEY
+        generateValue: true
       - key: SQL_HOST
         fromDatabase:
           name: firegroom-db

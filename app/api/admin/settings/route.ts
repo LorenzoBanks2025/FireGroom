@@ -5,6 +5,7 @@ import { db } from '../../../../src/db/index.ts';
 import { services, siteSettings } from '../../../../src/db/schema.ts';
 import { verifyAdminRequest } from '../../../../src/lib/auth-server.ts';
 import { normalizeAdminBranding } from '../../../../src/lib/branding.ts';
+import { recordAudit } from '../../../../src/lib/audit.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -78,6 +79,17 @@ export async function PUT(req: Request) {
         .where(eq(siteSettings.id, current.id))
         .returning();
       revalidateTag('public-site');
+      // Only the field names are logged, never the values.
+      await recordAudit({
+        actor: admin.email,
+        action: 'settings.save',
+        target: 'settings',
+        detail: {
+          fields: Object.keys(body.settings).filter(
+            (key) => body.settings?.[key] !== undefined,
+          ),
+        },
+      });
       return NextResponse.json({ settings: updated });
     }
 
@@ -105,6 +117,12 @@ export async function PUT(req: Request) {
           .where(eq(services.id, s.id))
           .returning();
         revalidateTag('public-site');
+        await recordAudit({
+          actor: admin.email,
+          action: 'service.save',
+          target: updated.slug,
+          detail: { id: updated.id, name: updated.name },
+        });
         return NextResponse.json({ service: updated });
       }
       const [created] = await db
@@ -127,12 +145,23 @@ export async function PUT(req: Request) {
         })
         .returning();
       revalidateTag('public-site');
+      await recordAudit({
+        actor: admin.email,
+        action: 'service.save',
+        target: created.slug,
+        detail: { id: created.id, name: created.name, created: true },
+      });
       return NextResponse.json({ service: created });
     }
 
     if (body.kind === 'service_delete' && body.serviceId) {
       await db.delete(services).where(eq(services.id, body.serviceId));
       revalidateTag('public-site');
+      await recordAudit({
+        actor: admin.email,
+        action: 'service.delete',
+        target: String(body.serviceId),
+      });
       return NextResponse.json({ deletedId: body.serviceId });
     }
 

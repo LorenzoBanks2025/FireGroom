@@ -2,18 +2,16 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, logOut, signInWithGoogle } from '../../lib/firebase.ts';
 import AdminWorkspace from './AdminWorkspace.tsx';
 import Preloader from '../ui/Preloader.tsx';
 import { adminLogoFontStack, normalizeAdminBranding } from '../../lib/branding.ts';
 
 export default function AdminGate() {
   const [loading, setLoading] = useState(true);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [firebaseToken, setFirebaseToken] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [needsTwoFactor, setNeedsTwoFactor] = useState(false);
 
   const [setupState, setSetupState] = useState<{
     envConfigured: boolean;
@@ -88,30 +86,7 @@ export default function AdminGate() {
 
   useEffect(() => {
     fetchAuthStatus();
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setFirebaseUser(u);
-      if (u) {
-        const token = await u.getIdToken();
-        setFirebaseToken(token);
-      } else {
-        setFirebaseToken(null);
-      }
-    });
-    return () => unsub();
   }, [fetchAuthStatus]);
-
-  async function handleGoogleLogin() {
-    setAuthError('');
-    try {
-      const cred = await signInWithGoogle();
-      const token = await cred.user.getIdToken();
-      setFirebaseToken(token);
-    } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Google Sign-In could not be completed.',
-      );
-    }
-  }
 
   async function handleLocalAuth(e: React.FormEvent) {
     e.preventDefault();
@@ -130,16 +105,20 @@ export default function AdminGate() {
           action,
           email: emailInput,
           password: passwordInput,
+          totp: twoFactorCode,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.twoFactorRequired) setNeedsTwoFactor(true);
         setAuthError(data.error || 'Sign-in failed.');
         return;
       }
       setSessionToken(data.token);
       setSessionEmail(data.email);
       setPasswordInput('');
+      setTwoFactorCode('');
+      setNeedsTwoFactor(false);
       await fetchAuthStatus();
     } catch {
       setAuthError('Network error during sign-in.');
@@ -223,16 +202,15 @@ export default function AdminGate() {
     }
   }
 
-  async function handleSignOut() {
+  function handleSignOut() {
     setSessionToken(null);
     setSessionEmail(null);
-    if (firebaseUser) {
-      await logOut();
-    }
+    setTwoFactorCode('');
+    setNeedsTwoFactor(false);
   }
 
-  const activeBearerToken = sessionToken ?? firebaseToken;
-  const activeEmail = sessionEmail ?? firebaseUser?.email ?? null;
+  const activeBearerToken = sessionToken;
+  const activeEmail = sessionEmail;
 
   if (loading) {
     return (
@@ -288,30 +266,10 @@ export default function AdminGate() {
           </h1>
           <p className="text-sm text-slate-600">
             {isFirstRunClaim
-              ? 'First-run setup: claim your studio administrator password or sign in with Google.'
+              ? 'First-run setup: create your studio administrator password.'
               : 'Sign in to manage bookings, CMS pages, themes, and studio revenue.'}
           </p>
         </div>
-
-        {mode === 'signin' && (
-          <>
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              className="w-full py-2.5 px-4 border border-slate-300 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
-            >
-              Sign in with Google
-            </button>
-
-            <div className="relative flex items-center justify-center">
-              <span className="border-t border-slate-200 w-full" />
-              <span className="bg-white px-3 text-xs text-slate-400 whitespace-nowrap">
-                or studio credentials
-              </span>
-              <span className="border-t border-slate-200 w-full" />
-            </div>
-          </>
-        )}
 
         {mode === 'signin' && (
         <form onSubmit={handleLocalAuth} className="space-y-4">
@@ -352,6 +310,31 @@ export default function AdminGate() {
               className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900"
             />
           </div>
+
+          {needsTwoFactor && (
+            <div>
+              <label
+                htmlFor="admin-totp"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Two-Factor Code
+              </label>
+              <input
+                id="admin-totp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 font-mono tracking-[0.3em]"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Type the 6-digit code from the authenticator app for this studio.
+              </p>
+            </div>
+          )}
 
           {authError && (
             <p role="alert" className="text-xs font-medium text-red-600">

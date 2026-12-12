@@ -1,7 +1,19 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { Bell, Calendar, Check, Clock, Save } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Calendar,
+  Check,
+  Clock,
+  Copy,
+  FileText,
+  KeyRound,
+  RotateCcw,
+  Save,
+} from 'lucide-react';
+import { jsPDF } from 'jspdf';
 import { formatCurrencyCents, formatTimeDisplay } from '../../lib/booking-logic.ts';
 import type { BookingRecord, BookingStatus } from '../../lib/types.ts';
 
@@ -11,6 +23,29 @@ interface BookingsCalendarTabProps {
   bearerToken: string;
   onBookingUpdated: (updated: BookingRecord) => void;
 }
+
+const PAYMENT_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'pending', label: 'Unpaid' },
+  { value: 'authorized', label: 'Authorized (hold)' },
+  { value: 'deposit_paid', label: 'Deposit paid' },
+  { value: 'paid', label: 'Paid in full' },
+  { value: 'disputed', label: 'Disputed' },
+  { value: 'partially_refunded', label: 'Part refunded' },
+  { value: 'refunded', label: 'Refunded' },
+];
+
+/** Payment states that still hold money the studio can send back. */
+const REFUNDABLE_STATUSES = new Set(['paid', 'deposit_paid', 'partially_refunded', 'disputed']);
+
+/** Gateway names for the missing-key warning. */
+const GATEWAY_LABELS: Record<string, string> = {
+  stripe: 'Stripe',
+  paypal: 'PayPal',
+  venmo: 'Venmo',
+  cashapp: 'Cash App',
+  authorize_net: 'Authorize.net',
+  ach: 'ACH (GoCardless)',
+};
 
 const STATUS_OPTIONS: Array<{ value: BookingStatus; label: string }> = [
   { value: 'pending', label: 'Pending' },
@@ -34,6 +69,38 @@ export default function BookingsCalendarTab({
   const [notesDrafts, setNotesDrafts] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<string>('');
+  const [feedbackTone, setFeedbackTone] = useState<'ok' | 'error'>('ok');
+  const [refundOpenId, setRefundOpenId] = useState<number | null>(null);
+  const [paymentLinkUrl, setPaymentLinkUrl] = useState('');
+  const [refundDrafts, setRefundDrafts] = useState<Record<number, string>>({});
+  const [gatewayKeys, setGatewayKeys] = useState<Record<string, boolean> | null>(null);
+
+  // Which gateways have their keys saved. A gateway with no keys fails at
+  // booking time, so the studio should know before a client tries it.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/admin/gateways/status', {
+          headers: { Authorization: `Bearer ${bearerToken}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { gateways?: Record<string, boolean> };
+        if (!cancelled && data.gateways) setGatewayKeys(data.gateways);
+      } catch {
+        // The warning is a hint only, so a failed call is harmless.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bearerToken]);
+
+  const missingKeyGateways = gatewayKeys
+    ? Object.entries(gatewayKeys)
+        .filter(([, ok]) => !ok)
+        .map(([id]) => GATEWAY_LABELS[id] ?? id)
+    : [];
 
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
@@ -83,11 +150,191 @@ export default function BookingsCalendarTab({
       if (res.ok && data.booking) {
         onBookingUpdated(data.booking);
         setFeedback(message);
+        setFeedbackTone('ok');
       }
     } finally {
       setBusyId(null);
     }
   }
+
+  /** Sends money back through the gateway that took it. */
+  async function refundBooking(booking: BookingRecord, amountCents: number) {
+    setBusyId(booking.id);
+    setFeedback('');
+    try {
+      const res = await fetch('/api/admin/bookings/refund', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ id: booking.id, amountCents }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.booking) {
+        onBookingUpdated(data.booking);
+        setRefundOpenId(null);
+        setFeedbackTone('ok');
+        const reference = data.refund?.reference ? ` Reference: ${data.refund.reference}.` : '';
+        setFeedback(
+          `Refunded ${formatCurrencyCents(
+            Number(data.refund?.amountCents ?? amountCents),
+            currency,
+          )} for ${booking.bookingCode}.${reference}`,
+        );
+      } else {
+        setFeedbackTone('error');
+        setFeedback(data.error ?? 'The refund did not go through.');
+      }
+    } catch {
+      setFeedbackTone('error');
+      setFeedback('The refund request failed. Please try again.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Charges a card hold. The provider takes the money, then we mark it paid. */
+  async function chargeHold(booking: BookingRecord) {
+    setBusyId(booking.id);
+    setFeedback('');
+    try {
+      const res = await fetch('/api/admin/bookings/capture', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ id: booking.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.booking) {
+        onBookingUpdated(data.booking);
+        setFeedbackTone('ok');
+        const reference = data.capture?.reference
+          ? ` Reference: ${data.capture.reference}.`
+          : '';
+        setFeedback(
+          `Charged ${formatCurrencyCents(
+            Number(data.capture?.amountCents ?? booking.amountAuthorizedCents ?? 0),
+            currency,
+          )} for ${booking.bookingCode}.${reference}`,
+        );
+      } else {
+        setFeedbackTone('error');
+        setFeedback(data.error ?? 'The charge did not go through.');
+      }
+    } catch {
+      setFeedbackTone('error');
+      setFeedback('The charge request failed. Please try again.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Makes a fresh checkout link for the money still owed. */
+  async function makePaymentLink(booking: BookingRecord) {
+    setBusyId(booking.id);
+    setFeedback('');
+    setPaymentLinkUrl('');
+    try {
+      const res = await fetch('/api/admin/bookings/payment-link', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ id: booking.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.url) {
+        setPaymentLinkUrl(data.url);
+        setFeedbackTone('ok');
+        setFeedback(
+          `Payment link for ${formatCurrencyCents(
+            Number(data.amountCents ?? 0),
+            currency,
+          )} ready. Send it to the client.`,
+        );
+        try {
+          await navigator.clipboard.writeText(String(data.url));
+        } catch {
+          // The link is shown on screen, so a blocked clipboard is harmless.
+        }
+      } else {
+        setFeedbackTone('error');
+        setFeedback(data.error ?? 'The payment link could not be made.');
+      }
+    } catch {
+      setFeedbackTone('error');
+      setFeedback('The payment link request failed. Please try again.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  /** Builds one invoice PDF for a booking, with the money already applied. */
+  const downloadInvoice = (b: BookingRecord) => {
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const money = (cents: number) => formatCurrencyCents(cents, currency);
+    let y = 56;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text('Booking invoice', 48, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11);
+    y += 26;
+    doc.text(`Booking: ${b.bookingCode}`, 48, y);
+    y += 16;
+    doc.text(`Client: ${b.clientName}`, 48, y);
+    y += 16;
+    doc.text(`Visit: ${b.appointmentDate} at ${b.appointmentTime}`, 48, y);
+    y += 16;
+    doc.text(`Payment method: ${GATEWAY_LABELS[b.paymentGateway] ?? b.paymentGateway}`, 48, y);
+    y += 16;
+    doc.text(`Payment status: ${b.paymentStatus.replace(/_/g, ' ')}`, 48, y);
+    y += 28;
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Items', 48, y);
+    doc.setFont('helvetica', 'normal');
+    y += 18;
+    for (const item of b.items) {
+      const line = `${item.dogName} - ${item.serviceName}${
+        item.addonNames.length ? ` + ${item.addonNames.join(', ')}` : ''
+      }`;
+      doc.text(line.slice(0, 70), 48, y);
+      doc.text(money(item.subtotalCents), 500, y, { align: 'right' });
+      y += 16;
+    }
+
+    y += 10;
+    const rows: Array<[string, string]> = [
+      ['Total', money(b.totalCents)],
+      ['Paid', money(b.amountPaidCents ?? 0)],
+      ['Refunded', money(b.refundedCents ?? 0)],
+      [
+        'Balance due',
+        money(Math.max(0, b.totalCents - (b.amountPaidCents ?? 0) + (b.refundedCents ?? 0))),
+      ],
+    ];
+    for (const [label, value] of rows) {
+      doc.text(label, 48, y);
+      doc.text(value, 500, y, { align: 'right' });
+      y += 16;
+    }
+
+    doc.setFontSize(9);
+    doc.setTextColor(110);
+    doc.text('Generated from the studio console.', 48, y + 16);
+    doc.save(`invoice-${b.bookingCode}.pdf`);
+  };
+
+  const canRefund = (b: BookingRecord) =>
+    REFUNDABLE_STATUSES.has(b.paymentStatus) &&
+    b.paymentGateway !== 'pay_at_studio' &&
+    (b.amountPaidCents ?? 0) - (b.refundedCents ?? 0) > 0;
 
   return (
     <div className="space-y-6">
@@ -134,10 +381,50 @@ export default function BookingsCalendarTab({
         </div>
       </div>
 
+      {missingKeyGateways.length > 0 && (
+        <div className="flex items-start gap-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-4 py-2.5">
+          <KeyRound className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>
+            No keys saved for {missingKeyGateways.join(', ')}. A client cannot pay with
+            these methods until the keys are saved under API Keys &amp; Secrets.
+          </span>
+        </div>
+      )}
+
       {feedback && (
-        <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-4 py-2.5">
-          <Check className="w-4 h-4" />
+        <div
+          className={`flex items-center gap-2 text-xs font-medium rounded-md px-4 py-2.5 border ${
+            feedbackTone === 'ok'
+              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+              : 'text-red-700 bg-red-50 border-red-200'
+          }`}
+        >
+          {feedbackTone === 'ok' ? (
+            <Check className="w-4 h-4" />
+          ) : (
+            <AlertTriangle className="w-4 h-4" />
+          )}
           <span>{feedback}</span>
+        </div>
+      )}
+
+      {paymentLinkUrl && (
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            readOnly
+            aria-label="Payment link"
+            value={paymentLinkUrl}
+            onFocus={(e) => e.currentTarget.select()}
+            className="flex-1 px-3 py-2 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-800"
+          />
+          <button
+            type="button"
+            onClick={() => setPaymentLinkUrl('')}
+            className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+          >
+            Close
+          </button>
         </div>
       )}
 
@@ -213,7 +500,26 @@ export default function BookingsCalendarTab({
                         {b.totalDurationMinutes}m)
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="capitalize">{b.paymentGateway.replace('_', '.')}</span>
+                      <span className="capitalize">
+                        {b.paymentGateway.replace(/_/g, ' ')}
+                      </span>
+                      {b.paymentStatus === 'disputed' && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[10px] font-bold uppercase tracking-wide">
+                          <AlertTriangle className="w-3 h-3" />
+                          Disputed
+                        </span>
+                      )}
+                      {b.paymentStatus === 'authorized' && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold uppercase tracking-wide">
+                          <KeyRound className="w-3 h-3" />
+                          Hold {formatCurrencyCents(b.amountAuthorizedCents ?? 0, currency)}
+                        </span>
+                      )}
+                      {b.paymentStatus === 'partially_refunded' && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase tracking-wide">
+                          Part refunded
+                        </span>
+                      )}
                       {b.recurrence !== 'none' && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -255,6 +561,122 @@ export default function BookingsCalendarTab({
                       ))}
                     </select>
 
+                    <select
+                      aria-label={`Payment status for ${b.bookingCode}`}
+                      value={b.paymentStatus}
+                      disabled={busyId === b.id}
+                      onChange={(e) =>
+                        patchBooking(
+                          b.id,
+                          { paymentStatus: e.target.value },
+                          `Payment for ${b.bookingCode} set to ${e.target.value.replace(/_/g, ' ')}.`,
+                        )
+                      }
+                      className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-md bg-white text-slate-900"
+                    >
+                      {PAYMENT_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {(b.refundedCents ?? 0) > 0 && (
+                      <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                        Refunded {formatCurrencyCents(b.refundedCents, currency)}
+                      </span>
+                    )}
+
+                    {canRefund(b) &&
+                      (refundOpenId === b.id ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            step="0.01"
+                            aria-label={`Refund amount for ${b.bookingCode}`}
+                            value={refundDrafts[b.id] ?? ''}
+                            onChange={(e) =>
+                              setRefundDrafts((prev) => ({ ...prev, [b.id]: e.target.value }))
+                            }
+                            className="w-24 px-2 py-1.5 text-xs border border-slate-300 rounded-md tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === b.id}
+                            onClick={() => {
+                              const dollars = Number(refundDrafts[b.id] ?? 0);
+                              const cents = Math.round((Number.isFinite(dollars) ? dollars : 0) * 100);
+                              if (cents > 0) void refundBooking(b, cents);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 whitespace-nowrap disabled:opacity-60"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            {busyId === b.id ? 'Refunding…' : 'Refund'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRefundOpenId(null)}
+                            className="px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === b.id}
+                          onClick={() => {
+                            const held =
+                              (b.amountPaidCents ?? 0) - (b.refundedCents ?? 0);
+                            setRefundDrafts((prev) => ({
+                              ...prev,
+                              [b.id]: (held / 100).toFixed(2),
+                            }));
+                            setRefundOpenId(b.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-red-200 text-red-700 rounded-md hover:bg-red-50 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Refund
+                        </button>
+                      ))}
+
+                    {b.paymentStatus === 'authorized' && (
+                      <button
+                        type="button"
+                        onClick={() => chargeHold(b)}
+                        disabled={busyId === b.id}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800 whitespace-nowrap shrink-0 disabled:opacity-60"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        {busyId === b.id ? 'Charging…' : 'Charge now'}
+                      </button>
+                    )}
+
+                    {b.paymentGateway !== 'pay_at_studio' &&
+                      b.totalCents - (b.amountPaidCents ?? 0) > 0 &&
+                      b.paymentStatus !== 'authorized' && (
+                        <button
+                          type="button"
+                          onClick={() => makePaymentLink(b)}
+                          disabled={busyId === b.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-200 text-slate-700 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0 disabled:opacity-60"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          {busyId === b.id ? 'Making…' : 'Payment link'}
+                        </button>
+                      )}
+
+                    <button
+                      type="button"
+                      onClick={() => downloadInvoice(b)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-200 text-slate-700 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Invoice PDF
+                    </button>
+
                     <button
                       type="button"
                       disabled={busyId === b.id}
@@ -272,6 +694,18 @@ export default function BookingsCalendarTab({
                     </button>
                   </div>
                 </div>
+
+                {b.status === 'cancelled' && (b.cancelReason || b.cancelledBy) && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-md px-3 py-2">
+                    Cancelled
+                    {b.cancelledBy === 'client'
+                      ? ' by the client'
+                      : b.cancelledBy === 'studio'
+                        ? ' by the studio'
+                        : ''}
+                    {b.cancelReason ? `: ${b.cancelReason}` : '.'}
+                  </p>
+                )}
 
                 {/* Groomer Notes Editor */}
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-3 border-t border-slate-100">

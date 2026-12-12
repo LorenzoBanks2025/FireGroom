@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, X } from 'lucide-react';
 import { THEMES } from '../../lib/themes.ts';
+import { loadAnalytics } from '../../lib/analytics-client.ts';
 import type { PublicSiteSettings } from '../../lib/types.ts';
 
 const NAV_ITEMS = [
@@ -21,32 +22,9 @@ export default function PublicHeader({ settings }: { settings: PublicSiteSetting
   const [mobileOpen, setMobileOpen] = useState(false);
   const theme = THEMES[settings.activeThemeId] ?? THEMES['nordic-linen'];
 
-  // Analytics integration hook (GA4 & Meta Pixel) when enabled in CMS
+  // Loads GA4 and the Meta Pixel only when the studio turned them on.
   useEffect(() => {
-    const win = window as Window & {
-      dataLayer?: unknown[];
-      fbq?: (...args: unknown[]) => void;
-    };
-    if (settings.analyticsConfig.gaEnabled && settings.analyticsConfig.gaMeasurementId) {
-      win.dataLayer = win.dataLayer || [];
-      win.dataLayer.push({
-        event: 'page_view',
-        page_path: pathname,
-        measurement_id: settings.analyticsConfig.gaMeasurementId,
-      });
-    }
-    if (
-      settings.analyticsConfig.fbPixelEnabled &&
-      settings.analyticsConfig.fbPixelId &&
-      settings.analyticsConfig.trackPageView
-    ) {
-      win.dataLayer = win.dataLayer || [];
-      win.dataLayer.push({
-        event: 'fb_page_view',
-        pixel_id: settings.analyticsConfig.fbPixelId,
-        page_path: pathname,
-      });
-    }
+    loadAnalytics(settings.analyticsConfig, pathname);
   }, [pathname, settings.analyticsConfig]);
 
   const navLinkClass =
