@@ -2,23 +2,101 @@
 
 import React, { useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
-import { Download } from 'lucide-react';
+import { Download, FileSpreadsheet, Percent } from 'lucide-react';
 import { formatCurrencyCents } from '../../lib/booking-logic.ts';
-import type { BookingRecord, SiteSettingsData } from '../../lib/types.ts';
+import { computeTax, formatTaxLine, normalizeTaxConfig } from '../../lib/tax.ts';
+import type { BookingRecord, SiteSettingsData, TaxConfig } from '../../lib/types.ts';
 
 interface RevenueFinanceTabProps {
   bookings: BookingRecord[];
   settings: SiteSettingsData;
+  /** The tab reloads the settings itself when the parent does not pass this. */
+  onSettingsUpdated?: (next: SiteSettingsData) => void;
 }
 
 export default function RevenueFinanceTab({
   bookings,
   settings,
+  onSettingsUpdated,
 }: RevenueFinanceTabProps) {
   const [reportType, setReportType] = useState<'summary' | 'gateway' | 'services'>(
     'summary',
   );
   const [statusScope, setStatusScope] = useState<'active' | 'completed'>('active');
+  const [tax, setTax] = useState<TaxConfig>(() => normalizeTaxConfig(settings.taxConfig));
+  const [taxSaved, setTaxSaved] = useState('');
+  const [taxError, setTaxError] = useState('');
+  const [savingTax, setSavingTax] = useState(false);
+  const [downloading, setDownloading] = useState('');
+
+  /** The admin key the panel already holds, so the tab needs no new prop. */
+  function adminToken(): string {
+    if (typeof window === 'undefined') return '';
+    return (
+      window.localStorage.getItem('firegroom_admin_token') ??
+      window.localStorage.getItem('adminToken') ??
+      ''
+    );
+  }
+
+  async function saveTax() {
+    setSavingTax(true);
+    setTaxSaved('');
+    setTaxError('');
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken()}`,
+        },
+        body: JSON.stringify({ kind: 'settings', settings: { taxConfig: tax } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.settings) {
+        setTaxError(data.error ?? 'The tax settings could not be saved.');
+        return;
+      }
+      setTax(normalizeTaxConfig(data.settings.taxConfig));
+      onSettingsUpdated?.(data.settings as SiteSettingsData);
+      setTaxSaved('Tax settings saved.');
+    } catch {
+      setTaxError('The tax settings could not be saved. Please try again.');
+    } finally {
+      setSavingTax(false);
+    }
+  }
+
+  /** Downloads one CSV file made by the server, so the studio can hand it over. */
+  async function downloadCsv(type: 'bookings' | 'payments' | 'clients') {
+    setDownloading(type);
+    setTaxError('');
+    setTaxSaved('');
+    try {
+      const res = await fetch(`/api/admin/export?type=${type}`, {
+        headers: { Authorization: `Bearer ${adminToken()}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setTaxError(data.error ?? 'The CSV file could not be made.');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `firegroom-${type}-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setTaxSaved(`The ${type} CSV file is ready.`);
+    } catch {
+      setTaxError('The CSV file could not be made. Please try again.');
+    } finally {
+      setDownloading('');
+    }
+  }
 
   const includedBookings = useMemo(() => {
     return bookings.filter((b) => {
@@ -71,6 +149,13 @@ export default function RevenueFinanceTab({
   }, [includedBookings]);
 
   const maxDaily = Math.max(100, ...metrics.dailySeries.map(([, v]) => v));
+
+  const taxCollectedCents = includedBookings.reduce(
+    (sum, b) => sum + Math.max(0, b.taxCents ?? 0),
+    0,
+  );
+  // A worked example on a typical ticket, so the choice is easy to see.
+  const taxExample = computeTax({ totalCents: 8000, config: tax });
 
   function exportPdfReport() {
     const doc = new jsPDF();
@@ -169,6 +254,129 @@ export default function RevenueFinanceTab({
           <Download className="w-4 h-4" />
           Export Report to PDF
         </button>
+      </div>
+
+      {/* Tax rules and the accountant files */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Percent className="w-4 h-4" /> Tax on visits
+            </h3>
+            <p className="text-xs text-slate-500 mt-1">
+              The visit total stays what the client pays. Tax is either inside that
+              total or added on top of it.
+            </p>
+          </div>
+          <p className="text-right text-xs text-slate-500 whitespace-nowrap">
+            Tax recorded
+            <span className="block text-base font-bold text-slate-900 tabular-nums">
+              {formatCurrencyCents(taxCollectedCents, settings.currency)}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={tax.enabled}
+              onChange={(e) => setTax({ ...tax, enabled: e.target.checked })}
+            />
+            Charge tax
+          </label>
+          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <span className="block">Name on the invoice</span>
+            <input
+              type="text"
+              value={tax.label}
+              onChange={(e) => setTax({ ...tax, label: e.target.value })}
+              placeholder="Sales tax"
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-md w-40"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <span className="block">Rate %</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step="0.01"
+              value={tax.ratePercent}
+              onChange={(e) => setTax({ ...tax, ratePercent: Number(e.target.value) })}
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-md w-24 tabular-nums"
+            />
+          </label>
+          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <span className="block">Where the tax sits</span>
+            <select
+              value={tax.pricesIncludeTax ? 'inside' : 'on_top'}
+              onChange={(e) =>
+                setTax({ ...tax, pricesIncludeTax: e.target.value === 'inside' })
+              }
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-md bg-white"
+            >
+              <option value="inside">Inside the listed price</option>
+              <option value="on_top">Added on top of the price</option>
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-slate-700 space-y-1 block">
+            <span className="block">Tax number</span>
+            <input
+              type="text"
+              value={tax.taxNumber}
+              onChange={(e) => setTax({ ...tax, taxNumber: e.target.value })}
+              placeholder="Optional"
+              className="px-3 py-1.5 text-xs border border-slate-200 rounded-md w-40"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={saveTax}
+            disabled={savingTax}
+            className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-60"
+          >
+            {savingTax ? 'Saving…' : 'Save tax rules'}
+          </button>
+        </div>
+
+        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+          Example on a {formatCurrencyCents(8000, settings.currency)} visit:{' '}
+          {taxExample.enabled && taxExample.taxCents > 0
+            ? `${formatTaxLine(taxExample, settings.currency)}. The client pays ${formatCurrencyCents(
+                taxExample.totalCents,
+                settings.currency,
+              )}${taxExample.pricesIncludeTax ? ' (tax inside)' : ' (tax added)'}.`
+            : 'no tax is charged.'}
+        </p>
+
+        <div className="border-t border-slate-200 pt-4 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 mr-1">
+            <FileSpreadsheet className="w-4 h-4" /> Accountant files (CSV)
+          </span>
+          {(
+            [
+              { id: 'bookings', label: 'Bookings' },
+              { id: 'payments', label: 'Payments' },
+              { id: 'clients', label: 'Clients' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => downloadCsv(item.id)}
+              disabled={downloading !== ''}
+              className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+            >
+              {downloading === item.id ? 'Making file…' : `Download ${item.label}`}
+            </button>
+          ))}
+          <span className="text-xs text-slate-500">
+            One row per item, tax shown apart from the total.
+          </span>
+        </div>
+        {taxSaved && <p className="text-xs text-emerald-700">{taxSaved}</p>}
+        {taxError && <p className="text-xs text-red-600">{taxError}</p>}
       </div>
 
       {/* KPI Strip */}

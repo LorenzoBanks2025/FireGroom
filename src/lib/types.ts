@@ -166,6 +166,79 @@ export interface AdminBranding {
   footerNote: string;
 }
 
+/**
+ * What the studio does when a client does not come, or cancels too late.
+ * - keep_deposit: the deposit already taken stays with the studio.
+ * - charge_percent: take this share of the visit total, up to any hold.
+ * - charge_hold: capture the hold that is already on the card.
+ */
+export interface NoShowConfig {
+  enabled: boolean;
+  feeMode: 'keep_deposit' | 'charge_percent' | 'charge_hold';
+  feePercent: number;
+  lateCancelKeepsDeposit: boolean;
+  policyNote: string;
+}
+
+/** Tax on prices and invoices. The booking total always includes tax. */
+export interface TaxConfig {
+  enabled: boolean;
+  label: string;
+  ratePercent: number;
+  /** True: the listed price already holds tax. False: tax is added at booking. */
+  pricesIncludeTax: boolean;
+  taxNumber: string;
+}
+
+/** Prepaid packs, gift cards and studio credit. */
+export interface CreditsConfig {
+  enabled: boolean;
+  allowGiftCards: boolean;
+  expiryMonths: number;
+}
+
+/** Asking the client for a review after the visit. */
+export interface ReviewsConfig {
+  enabled: boolean;
+  delayHours: number;
+  askByEmail: boolean;
+  askBySms: boolean;
+  autoPublish: boolean;
+  /** A review below this star count waits for the studio to publish it. */
+  minRatingToPublish: number;
+}
+
+/** Owner alerts, sent by email. */
+export interface AlertConfig {
+  enabled: boolean;
+  email: string;
+  onPaymentFailure: boolean;
+  onWebhookFailure: boolean;
+  onErrorSpike: boolean;
+  errorThresholdPerHour: number;
+  dailyDigest: boolean;
+}
+
+/** The client page with every visit, receipt and dog. */
+export interface ClientAccountConfig {
+  enabled: boolean;
+  /** Minutes a sign-in link stays valid. */
+  linkExpiryMinutes: number;
+  allowRebook: boolean;
+}
+
+/** The licence for this install. Checked offline against a signed key. */
+export interface LicenceConfig {
+  key: string;
+  status: 'unlicensed' | 'valid' | 'invalid' | 'expired';
+  /** The studio name and plan written in the key. */
+  licensee: string;
+  plan: string;
+  expiresAt: string | null;
+  checkedAt: string | null;
+  updateUrl: string;
+}
+
 export interface SiteSettingsData {
   id: number;
   businessName: string;
@@ -186,6 +259,74 @@ export interface SiteSettingsData {
   paymentConfig: PaymentConfig;
   calendarSyncConfig: CalendarSyncConfig;
   adminBranding: AdminBranding;
+  noShowConfig: NoShowConfig;
+  taxConfig: TaxConfig;
+  creditsConfig: CreditsConfig;
+  reviewsConfig: ReviewsConfig;
+  alertConfig: AlertConfig;
+  clientAccountConfig: ClientAccountConfig;
+  licenceConfig: LicenceConfig;
+}
+
+/** A prepaid pack, a gift card or hand-added credit. */
+export interface CreditPurchase {
+  id: number;
+  code: string;
+  kind: 'pack' | 'gift_card' | 'credit';
+  label: string;
+  clientId: number | null;
+  buyerName: string;
+  buyerEmail: string;
+  recipientName: string;
+  recipientEmail: string;
+  message: string;
+  amountCents: number;
+  balanceCents: number;
+  sessionsTotal: number;
+  sessionsUsed: number;
+  paymentGateway: string;
+  paymentStatus: string;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+/** A review left after a visit. */
+export interface ReviewItem {
+  id: number;
+  bookingCode: string;
+  authorName: string;
+  dogName: string;
+  rating: number;
+  body: string;
+  published: boolean;
+  submittedAt: string | null;
+  createdAt: string;
+}
+
+/** A client waiting for an earlier slot. */
+export interface WaitlistEntry {
+  id: number;
+  clientName: string;
+  email: string;
+  phone: string;
+  serviceName: string;
+  preferredDate: string;
+  preferredTime: string;
+  notes: string;
+  status: 'waiting' | 'offered' | 'filled' | 'closed';
+  createdAt: string;
+}
+
+/** A groomer. */
+export interface StaffMember {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  colorHex: string;
+  notes: string;
+  commissionPercent: number;
+  active: boolean;
 }
 
 // Puck page data, stored as JSON in the cms_pages.blocks column.
@@ -307,6 +448,11 @@ export interface BookingRecord {
   paymentReference: string;
   cancelReason: string;
   cancelledBy: string;
+  taxCents: number;
+  creditAppliedCents: number;
+  staffId: number | null;
+  noShow: boolean;
+  noShowFeeCents: number;
   items: BookingDogLineItem[];
   notes: string;
   groomerNotes: string;

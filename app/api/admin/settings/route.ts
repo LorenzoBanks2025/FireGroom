@@ -64,6 +64,13 @@ export async function PUT(req: Request) {
         'paymentConfig',
         'calendarSyncConfig',
         'adminBranding',
+        'noShowConfig',
+        'taxConfig',
+        'creditsConfig',
+        'reviewsConfig',
+        'alertConfig',
+        'clientAccountConfig',
+        'licenceConfig',
       ];
       for (const f of fields) {
         if (body.settings[f] !== undefined) {

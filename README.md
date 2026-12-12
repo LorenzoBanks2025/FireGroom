@@ -15,11 +15,27 @@ booking, an admin panel, a CMS and card payments.
   total at booking, hold the full total and charge it at pickup, or take
   nothing at booking and charge at pickup. A hold becomes a charge with one
   button when the dog is picked up.
+- A no-show and late-cancel rule. Keep the deposit, take a share of the visit,
+  or take the card hold. A **No-show** button sits on each booking.
+- Tax on prices and invoices, either inside the listed price or added on top.
+  Receipts and invoices show the subtotal, the tax and the total.
+- CSV exports for the accountant: bookings, payments and clients.
+- Prepaid packs, gift cards and studio credit. The client shows a code such as
+  `FGGC-8HK2`, and the credit pays part of a visit.
+- A client page at `/client`. A client types an email, gets a one-use sign-in
+  link, and sees visits, dogs and money paid or owed.
+- Reviews and a waiting list. The reminder job asks for a review after a visit,
+  and a client can ask for an earlier slot.
+- Groomers and time off. A lunch break, a vet run or a holiday comes off the
+  public calendar.
 - Resend email and Twilio SMS for confirmations, reminders and password resets.
 - Admin sign-in with a password, optional two-factor codes, recovery codes and
   a password reset.
 - A client link that cancels or moves a visit, with the studio's own window.
 - An audit log of settings, keys (by name), services and refunds.
+- Owner alerts by email when a payment move or a webhook fails, or when errors
+  spike. Client data export and erase for privacy requests.
+- An offline licence key for the install. A bad key only shows a note.
 - An optional Cloudflare Turnstile bot check on the booking form.
 - A health check that names the gateways with keys and the last webhook time.
 - White label: name, logo, colours and support links live in the admin panel.
@@ -87,6 +103,7 @@ The build writes a standalone folder. To serve that folder, read section 3 of
 | `SQL_PASSWORD` | Yes | Password of that user |
 | `SQL_DB_NAME` | Yes | Database name |
 | `SQL_SSL` | No | `true` adds TLS. Use it for hosted PostgreSQL |
+| `SQL_POOL_MAX` | No | Database connections the app may open. Default `10` |
 | `SESSION_SECRET` | Yes | 32+ random characters. Signs admin sessions |
 | `SECRET_ENCRYPTION_KEY` | Yes | 32+ random characters. Encrypts keys saved in the admin panel. Falls back to `SESSION_SECRET` |
 | `APP_URL` | No | Public address, for example `https://studio.example.com`. Used in reset links |
@@ -96,6 +113,7 @@ The build writes a standalone folder. To serve that folder, read section 3 of
 | `BACKUP_DIR` | No | Folder for `npm run backup`. Default `.data/backups` |
 | `BACKUP_RETENTION_DAYS` | No | Days a backup file is kept. Default `14` |
 | `UPLOAD_DIR` | No | Folder that holds images saved by older versions. New images go into the database |
+| `LICENCE_PUBLIC_KEY` | No | Replaces the public key the app uses to check a licence. Leave it empty for the built-in key |
 
 Email, SMS and payment keys are not needed at start. Add them in the admin
 panel. The same names also work as environment variables:
@@ -117,6 +135,7 @@ switches GoCardless to its test host.
 | `npm start` | Serve the production build |
 | `npm run db:push` | Create or update the database schema |
 | `npm test` | Run the unit tests |
+| `npm run e2e` | Run the browser tests. They need a running studio; read `e2e/README.md` |
 | `npm run lint` | Check the code with ESLint |
 | `npm run backup` | Write one backup file and remove old files |
 | `npm run backup:restore -- <file> --yes` | Replace the studio data with a backup file |

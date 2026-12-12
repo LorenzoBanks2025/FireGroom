@@ -19,7 +19,8 @@ export const createPool = () => {
       password: process.env['SQL_PASSWORD'],
       database: process.env['SQL_DB_NAME'],
       ssl: !isUnixSocket && sslEnv === 'true' ? { rejectUnauthorized: false } : undefined,
-      max: 10,
+      // A small host or a test database may take fewer connections.
+      max: Number(process.env['SQL_POOL_MAX'] ?? 10) || 10,
       connectionTimeoutMillis: 15000,
     });
 

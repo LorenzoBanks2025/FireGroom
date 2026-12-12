@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { desc, sql } from 'drizzle-orm';
 import { db } from '../../../src/db/index.ts';
-import { paymentEvents } from '../../../src/db/schema.ts';
+import { paymentEvents, siteSettings } from '../../../src/db/schema.ts';
 import { getSecret } from '../../../src/lib/secrets.ts';
+import { readLicenceConfig } from '../../../src/lib/licence-rules.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +26,7 @@ export async function GET() {
       anetKey,
       gocardless,
       lastEvent,
+      licenceRow,
     ] = await Promise.all([
       getSecret('STRIPE_SECRET_KEY'),
       getSecret('PAYPAL_CLIENT_ID'),
@@ -39,7 +41,14 @@ export async function GET() {
         .from(paymentEvents)
         .orderBy(desc(paymentEvents.id))
         .limit(1),
+      db
+        .select({ licenceConfig: siteSettings.licenceConfig })
+        .from(siteSettings)
+        .limit(1),
     ]);
+
+    // The licence name and state only. The key never leaves the server.
+    const licence = readLicenceConfig(licenceRow[0]?.licenceConfig);
 
     return NextResponse.json({
       status: 'ok',
@@ -54,6 +63,10 @@ export async function GET() {
       },
       webhooks: {
         lastReceivedAt: lastEvent[0]?.createdAt?.toISOString() ?? null,
+      },
+      licence: {
+        status: licence.status,
+        licensee: licence.licensee,
       },
     });
   } catch (error) {

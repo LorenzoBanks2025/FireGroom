@@ -11,6 +11,7 @@ import {
   settlePayment,
 } from '../../../../src/lib/payments/shared.ts';
 import { getSecret } from '../../../../src/lib/secrets.ts';
+import { sendOwnerAlert } from '../../../../src/lib/alerts.ts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -107,6 +108,19 @@ export async function POST(req: Request) {
     }
   } catch (error) {
     console.error('Stripe webhook update failed:', error);
+    // The owner hears about this now, not when the client calls.
+    void sendOwnerAlert({
+      key: `stripe-webhook:${code || 'unknown'}`,
+      subject: `FireGroom: Stripe payment not saved (${code || 'unknown'})`,
+      body: [
+        'A Stripe webhook arrived, but the booking was not updated.',
+        `Booking: ${code || 'unknown'}`,
+        `Event: ${type || 'unknown'}`,
+        `Reason: ${error instanceof Error ? error.message : String(error)}`,
+        '',
+        'Stripe will retry. Check System -> Backups & Error Log if it stays open.',
+      ].join('\n'),
+    });
     return NextResponse.json({ error: 'Could not save the payment.' }, { status: 500 });
   }
 

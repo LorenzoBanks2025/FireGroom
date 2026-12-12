@@ -157,6 +157,49 @@ async function runSeed(): Promise<void> {
       feedToken: '',
       includeClientNotes: false,
     },
+    // A missed visit keeps the deposit the client already paid.
+    noShowConfig: {
+      enabled: false,
+      feeMode: 'keep_deposit',
+      feePercent: 50,
+      lateCancelKeepsDeposit: true,
+      policyNote: '',
+    },
+    taxConfig: {
+      enabled: false,
+      label: 'Sales tax',
+      ratePercent: 0,
+      pricesIncludeTax: true,
+      taxNumber: '',
+    },
+    creditsConfig: { enabled: false, allowGiftCards: false, expiryMonths: 12 },
+    reviewsConfig: {
+      enabled: false,
+      delayHours: 24,
+      askByEmail: true,
+      askBySms: false,
+      autoPublish: true,
+      minRatingToPublish: 4,
+    },
+    alertConfig: {
+      enabled: false,
+      email: '',
+      onPaymentFailure: true,
+      onWebhookFailure: true,
+      onErrorSpike: true,
+      errorThresholdPerHour: 10,
+      dailyDigest: false,
+    },
+    clientAccountConfig: { enabled: true, linkExpiryMinutes: 30, allowRebook: true },
+    licenceConfig: {
+      key: '',
+      status: 'unlicensed',
+      licensee: '',
+      plan: '',
+      expiresAt: null,
+      checkedAt: null,
+      updateUrl: '',
+    },
   });
 
   // 2. Services & Add-ons

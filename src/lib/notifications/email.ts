@@ -11,6 +11,7 @@ export interface EmailResult {
 import { getSecret } from '../secrets.ts';
 import { db } from '../../db/index.ts';
 import { siteSettings } from '../../db/schema.ts';
+import { formatTaxRate, normalizeTaxConfig, taxFromGross } from '../tax.ts';
 import type { MessagingConfig } from '../types.ts';
 
 export interface BookingChangeEmail {
@@ -108,15 +109,28 @@ export async function sendPaymentReceiptEmail(params: {
 }): Promise<{ client: EmailResult; studio: EmailResult | null }> {
   const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
   const part = params.amountCents < params.totalCents;
+  // The tax setting can change after a visit, so the receipt shows the tax
+  // inside the booking total as it stands now.
+  const tax = await receiptTaxLine(params.totalCents);
   const text = [
     `Thank you. We received ${money(params.amountCents)} for booking ${params.code}.`,
     '',
     `Dogs: ${params.dogNames}`,
     `When: ${params.date} at ${params.time}`,
     `Paid now: ${money(params.amountCents)} (${params.gateway})`,
+    ...(tax
+      ? [
+          `Subtotal: ${money(params.totalCents - tax.cents)}`,
+          `${tax.label} (${tax.rate}): ${money(tax.cents)}`,
+          `Visit total: ${money(params.totalCents)}`,
+          ...(tax.number ? [`Tax number: ${tax.number}`] : []),
+        ]
+      : []),
     part
       ? `Deposit. The rest, ${money(params.totalCents - params.amountCents)}, is due at the visit.`
-      : `Visit total: ${money(params.totalCents)}. Paid in full.`,
+      : tax
+        ? 'Paid in full.'
+        : `Visit total: ${money(params.totalCents)}. Paid in full.`,
     '',
     'Keep this email as your receipt.',
   ];
@@ -141,6 +155,30 @@ export async function sendPaymentReceiptEmail(params: {
       })
     : null;
   return { client, studio };
+}
+
+/** The tax part of a booking total, when the studio turns tax on. */
+async function receiptTaxLine(
+  totalCents: number,
+): Promise<{ label: string; rate: string; cents: number; number: string } | null> {
+  try {
+    const [row] = await db
+      .select({ taxConfig: siteSettings.taxConfig })
+      .from(siteSettings)
+      .limit(1);
+    const config = normalizeTaxConfig(row?.taxConfig);
+    if (!config.enabled) return null;
+    const cents = taxFromGross(totalCents, config);
+    if (cents <= 0) return null;
+    return {
+      label: config.label,
+      rate: formatTaxRate(config.ratePercent),
+      cents,
+      number: config.taxNumber,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** The sender the studio typed in the admin panel, used when no key is set. */

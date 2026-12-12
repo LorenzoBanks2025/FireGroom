@@ -85,6 +85,20 @@ export const siteSettings = pgTable('site_settings', {
   paymentConfig: jsonb('payment_config').notNull(),
   calendarSyncConfig: jsonb('calendar_sync_config').notNull(),
   adminBranding: jsonb('admin_branding').notNull().default({}),
+  // Money rules for a missed or late-cancelled visit.
+  noShowConfig: jsonb('no_show_config').notNull().default({}),
+  // Tax on prices and invoices.
+  taxConfig: jsonb('tax_config').notNull().default({}),
+  // Prepaid packs, gift cards and account credit.
+  creditsConfig: jsonb('credits_config').notNull().default({}),
+  // Review requests after a visit.
+  reviewsConfig: jsonb('reviews_config').notNull().default({}),
+  // Owner alerts for failed money moves and errors.
+  alertConfig: jsonb('alert_config').notNull().default({}),
+  // The client sign-in link and what it shows.
+  clientAccountConfig: jsonb('client_account_config').notNull().default({}),
+  // Offline licence check for the install.
+  licenceConfig: jsonb('licence_config').notNull().default({}),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -156,6 +170,33 @@ export const dogs = pgTable('dogs', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+/** A groomer who can take a visit. */
+export const staff = pgTable('staff', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull().default(''),
+  phone: text('phone').notNull().default(''),
+  // A colour for the calendar chip, as a hex string.
+  colorHex: text('color_hex').notNull().default('#0f766e'),
+  notes: text('notes').notNull().default(''),
+  // Share of the visit total that goes to this groomer, in percent.
+  commissionPercent: integer('commission_percent').notNull().default(0),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** Time the studio is shut: lunch, a vet run, a holiday. */
+export const timeOffBlocks = pgTable('time_off_blocks', {
+  id: serial('id').primaryKey(),
+  // Empty means the whole studio is shut.
+  staffId: integer('staff_id').references(() => staff.id, { onDelete: 'cascade' }),
+  date: text('date').notNull(),
+  startTime: text('start_time').notNull(),
+  endTime: text('end_time').notNull(),
+  reason: text('reason').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const bookings = pgTable('bookings', {
   id: serial('id').primaryKey(),
   bookingCode: text('booking_code').notNull().unique(),
@@ -186,6 +227,17 @@ export const bookings = pgTable('bookings', {
   // Private key for the client link that cancels or moves the visit.
   manageToken: text('manage_token').notNull().default(''),
   totalCents: integer('total_cents').notNull(),
+  // Tax part of totalCents. The total always includes it.
+  taxCents: integer('tax_cents').notNull().default(0),
+  // Prepaid credit spent on this visit.
+  creditAppliedCents: integer('credit_applied_cents').notNull().default(0),
+  // The groomer who takes the visit.
+  staffId: integer('staff_id').references(() => staff.id, { onDelete: 'set null' }),
+  // The client did not come, or cancelled too late.
+  noShow: boolean('no_show').notNull().default(false),
+  noShowAt: timestamp('no_show_at'),
+  // Fee taken or kept for that missed visit.
+  noShowFeeCents: integer('no_show_fee_cents').notNull().default(0),
   items: jsonb('items').notNull(),
   notes: text('notes').notNull().default(''),
   groomerNotes: text('groomer_notes').notNull().default(''),
@@ -237,6 +289,103 @@ export const adminRecoveryCodes = pgTable('admin_recovery_codes', {
     .notNull(),
   codeHash: text('code_hash').notNull().unique(),
   usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/**
+ * A prepaid pack, a gift card or a credit the studio added by hand.
+ * balanceCents is the money still to spend. sessionsTotal is 0 for gift cards.
+ */
+export const creditPurchases = pgTable('credit_purchases', {
+  id: serial('id').primaryKey(),
+  // Public code the client shows at the studio, for example FGGC-8HK2.
+  code: text('code').notNull().unique(),
+  kind: text('kind').notNull().default('gift_card'), // 'pack' | 'gift_card' | 'credit'
+  label: text('label').notNull().default(''),
+  // Empty for a gift card that anyone can spend.
+  clientId: integer('client_id').references(() => clients.id, { onDelete: 'set null' }),
+  buyerName: text('buyer_name').notNull().default(''),
+  buyerEmail: text('buyer_email').notNull().default(''),
+  recipientName: text('recipient_name').notNull().default(''),
+  recipientEmail: text('recipient_email').notNull().default(''),
+  message: text('message').notNull().default(''),
+  amountCents: integer('amount_cents').notNull().default(0),
+  balanceCents: integer('balance_cents').notNull().default(0),
+  sessionsTotal: integer('sessions_total').notNull().default(0),
+  sessionsUsed: integer('sessions_used').notNull().default(0),
+  paymentGateway: text('payment_gateway').notNull().default(''),
+  paymentStatus: text('payment_status').notNull().default('pending'),
+  paymentReference: text('payment_reference').notNull().default(''),
+  expiresAt: timestamp('expires_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** Every move on a credit, so the balance can always be explained. */
+export const creditEntries = pgTable('credit_entries', {
+  id: serial('id').primaryKey(),
+  creditId: integer('credit_id')
+    .references(() => creditPurchases.id, { onDelete: 'cascade' })
+    .notNull(),
+  bookingCode: text('booking_code').notNull().default(''),
+  deltaCents: integer('delta_cents').notNull().default(0),
+  reason: text('reason').notNull().default(''),
+  actor: text('actor').notNull().default('system'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** One-use links that sign a client in to their own page. */
+export const clientLoginTokens = pgTable('client_login_tokens', {
+  id: serial('id').primaryKey(),
+  clientId: integer('client_id')
+    .references(() => clients.id, { onDelete: 'cascade' })
+    .notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** A signed-in client browser. */
+export const clientSessions = pgTable('client_sessions', {
+  id: serial('id').primaryKey(),
+  clientId: integer('client_id')
+    .references(() => clients.id, { onDelete: 'cascade' })
+    .notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** One review a client leaves after a visit. */
+export const reviews = pgTable('reviews', {
+  id: serial('id').primaryKey(),
+  bookingCode: text('booking_code').notNull().default(''),
+  clientId: integer('client_id').references(() => clients.id, { onDelete: 'set null' }),
+  authorName: text('author_name').notNull().default(''),
+  dogName: text('dog_name').notNull().default(''),
+  rating: integer('rating').notNull().default(5),
+  body: text('body').notNull().default(''),
+  // Private key for the review link in the request email or SMS.
+  token: text('token').notNull().unique(),
+  published: boolean('published').notNull().default(false),
+  requestedAt: timestamp('requested_at'),
+  submittedAt: timestamp('submitted_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** A client who wants an earlier slot than the one the calendar shows. */
+export const waitlistEntries = pgTable('waitlist_entries', {
+  id: serial('id').primaryKey(),
+  clientName: text('client_name').notNull(),
+  email: text('email').notNull().default(''),
+  phone: text('phone').notNull().default(''),
+  serviceName: text('service_name').notNull().default(''),
+  preferredDate: text('preferred_date').notNull().default(''),
+  preferredTime: text('preferred_time').notNull().default(''),
+  notes: text('notes').notNull().default(''),
+  // 'waiting' | 'offered' | 'filled' | 'closed'
+  status: text('status').notNull().default('waiting'),
+  notifiedAt: timestamp('notified_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

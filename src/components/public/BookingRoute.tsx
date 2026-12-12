@@ -8,6 +8,7 @@ import type {
   PaymentTiming,
   PublicSiteSettings,
   ServiceItem,
+  TaxConfig,
 } from '../../lib/types.ts';
 
 const VALID_SIZES: DogSize[] = ['small', 'medium', 'large', 'xl'];
@@ -28,6 +29,8 @@ export default function BookingRoute(props: {
   /** Money rule from the studio settings. */
   paymentTiming?: PaymentTiming;
   depositPercent?: number;
+  /** Tax rule, so the page and the server show the same total. */
+  taxConfig?: TaxConfig;
 }) {
   const params = useSearchParams();
   const serviceParam = params.get('service');
@@ -40,6 +43,7 @@ export default function BookingRoute(props: {
       publicGateways={props.publicGateways}
       paymentTiming={props.paymentTiming}
       depositPercent={props.depositPercent}
+      taxConfig={props.taxConfig}
       initialTab={params.get('tab') ?? undefined}
       initialServiceId={serviceParam ? Number(serviceParam) : undefined}
       initialSize={

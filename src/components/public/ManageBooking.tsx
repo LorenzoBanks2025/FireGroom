@@ -12,6 +12,8 @@ interface ManageView {
   amountPaidCents: number;
   /** Money held on the card, charged at pickup. */
   amountAuthorizedCents?: number;
+  /** Credit the studio spent on this visit. */
+  creditAppliedCents?: number;
   paymentStatus: string;
   hoursUntilStart: number;
   windowHours: number;
@@ -135,6 +137,11 @@ export default function ManageBooking({
             Paid: {money(view.amountPaidCents)} of {money(view.totalCents)}
           </p>
         ) : null}
+        {view.creditAppliedCents && view.creditAppliedCents > 0 ? (
+          <p className="mt-1 text-sm text-slate-600">
+            Credit used on this visit: {money(view.creditAppliedCents)}
+          </p>
+        ) : null}
       </div>
 
       {notice ? (
@@ -246,6 +253,14 @@ export default function ManageBooking({
           </button>
         </form>
       ) : null}
+
+      <p className="border-t border-slate-200 pt-4 text-xs text-slate-500">
+        See every visit, receipt and dog on{' '}
+        <a href="/client" className="font-semibold text-slate-700 underline">
+          your client page
+        </a>
+        .
+      </p>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   recordPaymentEvent,
   settlePayment,
 } from '../../../../../src/lib/payments/shared.ts';
+import { sendOwnerAlert } from '../../../../../src/lib/alerts.ts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,7 +82,20 @@ export async function GET(req: Request) {
       });
       return NextResponse.redirect(bookingReturnUrl(origin, code, 'pending'), 303);
     }
-    if (!hold.ok) console.error('PayPal authorization failed:', hold.reason);
+    if (!hold.ok) {
+      console.error('PayPal authorization failed:', hold.reason);
+      void sendOwnerAlert({
+        key: `paypal-hold:${code}`,
+        subject: `FireGroom: PayPal hold failed (${code})`,
+        body: [
+          'A client approved a PayPal hold, but the hold did not complete.',
+          `Booking: ${code}`,
+          `Reason: ${hold.reason ?? 'The provider gave no reason.'}`,
+          '',
+          'The booking stays unpaid. Ask the client to pay at pickup.',
+        ].join('\n'),
+      });
+    }
     return NextResponse.redirect(bookingReturnUrl(origin, code, 'pending'), 303);
   }
 
@@ -108,6 +122,17 @@ export async function GET(req: Request) {
     console.error('PayPal capture code mismatch:', result.code, code);
   } else {
     console.error('PayPal capture failed:', result.reason);
+    void sendOwnerAlert({
+      key: `paypal-capture:${code}`,
+      subject: `FireGroom: PayPal payment not captured (${code})`,
+      body: [
+        'A client approved a PayPal payment, but the capture failed.',
+        `Booking: ${code}`,
+        `Reason: ${result.reason ?? 'The provider gave no reason.'}`,
+        '',
+        'The booking stays unpaid until PayPal confirms the money.',
+      ].join('\n'),
+    });
   }
 
   // The money may still settle. Keep the booking unpaid until it does.

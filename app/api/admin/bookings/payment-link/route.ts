@@ -58,7 +58,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const outstanding = Math.max(0, booking.totalCents - booking.amountPaidCents);
+    // Prepaid credit already covers part of the visit, so it is never billed.
+    const outstanding = Math.max(
+      0,
+      booking.totalCents - booking.amountPaidCents - booking.creditAppliedCents,
+    );
     if (outstanding <= 0) {
       return NextResponse.json({ error: 'Nothing is owed on this booking.' }, { status: 400 });
     }

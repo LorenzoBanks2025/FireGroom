@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne } from 'drizzle-orm';
 import { db } from '../../../../src/db/index.ts';
-import { bookings } from '../../../../src/db/schema.ts';
+import { bookings, staff, timeOffBlocks } from '../../../../src/db/schema.ts';
 import {
   generateAvailableTimeSlots,
   getZonedNow,
@@ -9,6 +9,9 @@ import {
 import { getPublicSiteBundle } from '../../../../src/lib/public-data.ts';
 import type { OperatingDay } from '../../../../src/lib/types.ts';
 import { clientKey, rateLimit } from '../../../../src/lib/rate-limit.ts';
+import { countWaitingForDate } from '../../../../src/lib/waitlist.ts';
+import { staffForSlot, studioIsShut } from '../../../../src/lib/staff.ts';
+import type { StaffMember } from '../../../../src/lib/types.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +49,13 @@ export async function GET(req: Request) {
         ),
       );
 
+    // Time the studio or one groomer is shut: lunch, a vet run, a holiday.
+    const [dayBlocks, activeStaffRows] = await Promise.all([
+      db.select().from(timeOffBlocks).where(eq(timeOffBlocks.date, dateParam)),
+      db.select().from(staff).where(eq(staff.active, true)).orderBy(asc(staff.name)),
+    ]);
+    const activeStaff = activeStaffRows as unknown as StaffMember[];
+
     const now = getZonedNow(settings.timezone);
 
     const availableSlots = generateAvailableTimeSlots(
@@ -62,8 +72,43 @@ export async function GET(req: Request) {
       },
     );
 
+    // Drop the slots that run into a closed window. When every groomer is
+    // busy or away the slot goes too, because nobody can take the dog.
+    const openSlots = availableSlots
+      .filter(
+        (slot) =>
+          !studioIsShut({
+            date: dateParam,
+            time: slot.time,
+            durationMinutes: settings.slotIntervalMinutes,
+            blocks: dayBlocks,
+            activeStaff,
+          }),
+      )
+      .map((slot) => {
+        if (activeStaff.length === 0) return slot;
+        const member = staffForSlot({
+          date: dateParam,
+          time: slot.time,
+          durationMinutes: settings.slotIntervalMinutes,
+          blocks: dayBlocks,
+          activeStaff,
+        });
+        return member ? { ...slot, staffId: member.id } : slot;
+      });
+
+    // A full day is the moment to offer the waiting list. The count is only
+    // added when the day is full, so the booking form keeps its old shape.
+    if (openSlots.length === 0) {
+      const waitlistCount = await countWaitingForDate(dateParam);
+      return NextResponse.json(
+        { availableSlots: openSlots, waitlistCount },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     return NextResponse.json(
-      { availableSlots },
+      { availableSlots: openSlots },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {

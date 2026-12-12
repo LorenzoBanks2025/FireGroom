@@ -18,6 +18,7 @@ import {
   sendBookingMovedEmails,
 } from '../../../../../src/lib/notifications/email.ts';
 import { refundBookingPayment } from '../../../../../src/lib/payments/refund.ts';
+import { isLateCancel, readNoShowConfig } from '../../../../../src/lib/payments/no-show.ts';
 import type { OperatingDay } from '../../../../../src/lib/types.ts';
 
 export const runtime = 'nodejs';
@@ -70,12 +71,17 @@ export async function GET(req: Request) {
         totalCents: booking.totalCents,
         amountPaidCents: booking.amountPaidCents,
         amountAuthorizedCents: booking.amountAuthorizedCents,
+        creditAppliedCents: booking.creditAppliedCents,
+        taxCents: booking.taxCents,
         paymentStatus: booking.paymentStatus,
         hoursUntilStart: Math.round(hoursLeft * 10) / 10,
         windowHours,
         canCancel: permission.cancel,
         canReschedule: permission.reschedule,
         policy: permission.reason,
+        // The studio's own words about a missed or late-cancelled visit.
+        noShowPolicy: readNoShowConfig(settingsRow?.noShowConfig).policyNote,
+        lateCancelKeepsDeposit: readNoShowConfig(settingsRow?.noShowConfig).lateCancelKeepsDeposit,
         studioName: settingsRow?.businessName ?? 'The studio',
         studioPhone: settingsRow?.phone ?? '',
       },
@@ -145,21 +151,51 @@ export async function POST(req: Request) {
         windowHours,
       });
 
-      let moneyNote = decision.reason;
+      const noShowConfig = readNoShowConfig(settingsRow?.noShowConfig);
+      const late = isLateCancel({
+        appointmentDate: booking.appointmentDate,
+        appointmentTime: booking.appointmentTime,
+        cancellationWindowHours: windowHours,
+        now,
+      });
+      // A late cancellation keeps the money only when the studio says so.
+      const money =
+        late && noShowConfig.enabled && !noShowConfig.lateCancelKeepsDeposit
+          ? refundDecision({
+              paymentStatus: booking.paymentStatus,
+              amountPaidCents: booking.amountPaidCents,
+              refundedCents: booking.refundedCents,
+              hoursUntilStart: hoursLeft,
+              windowHours: 0,
+            })
+          : decision;
+
+      let moneyNote = money.reason;
+      if (
+        late &&
+        noShowConfig.enabled &&
+        noShowConfig.lateCancelKeepsDeposit &&
+        !money.refund
+      ) {
+        moneyNote = `${money.reason} The studio keeps the payment as a late cancellation fee.`;
+      }
       if (booking.paymentStatus === 'authorized') {
         // No money was taken, so the hold goes back instead of a refund.
         const released = await refundBookingPayment({ bookingCode: booking.bookingCode });
         moneyNote = released.ok
-          ? `${decision.reason} The hold on your card is released. No money was taken.`
-          : `${decision.reason} The studio will release the card hold by hand.`;
-      } else if (decision.refund && decision.amountCents > 0) {
+          ? `${money.reason} The hold on your card is released. No money was taken.`
+          : `${money.reason} The studio will release the card hold by hand.`;
+      } else if (money.refund && money.amountCents > 0) {
         const refund = await refundBookingPayment({
           bookingCode: booking.bookingCode,
-          amountCents: decision.amountCents,
+          amountCents: money.amountCents,
         });
         moneyNote = refund.ok
-          ? `${decision.reason} ${(refund.amountCents / 100).toFixed(2)} ${settingsRow?.currency ?? 'USD'} goes back to your account in a few days.`
-          : `${decision.reason} The studio will send the refund by hand.`;
+          ? `${money.reason} ${(refund.amountCents / 100).toFixed(2)} ${settingsRow?.currency ?? 'USD'} goes back to your account in a few days.`
+          : `${money.reason} The studio will send the refund by hand.`;
+      } else if (late && noShowConfig.lateCancelKeepsDeposit) {
+        // The studio keeps the deposit. It can refund it by hand if it chooses.
+        moneyNote = `${moneyNote} The studio can refund it by hand.`;
       }
 
       const [updated] = await db

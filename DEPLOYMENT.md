@@ -288,6 +288,15 @@ Before you hand the install to a customer:
       `/booking/manage?t=<token>`.
 - [ ] One restore drill was run (see the Restore drill section) and the date is
       written down.
+- [ ] The no-show rule was set, and the note the client reads was checked.
+- [ ] Tax was set, one invoice shows the tax line, and the tax number is right.
+- [ ] One CSV export of bookings opens in a spreadsheet with the right money.
+- [ ] One gift card was made, spent on a visit and checked on the invoice.
+- [ ] The client page `/client` sent one sign-in link to a real address.
+- [ ] One test alert arrived at the owner address.
+- [ ] One groomer and one time-off block were added, and the slot disappeared
+      from the booking page.
+- [ ] A licence key was made and saved, and the Licence tab shows **Valid**.
 - [ ] Two-factor sign-in and one recovery code were tested.
 - [ ] The error log is empty, or the entries are known.
 
@@ -437,6 +446,230 @@ applies to every gateway and to every new booking.
   it when the client pays. A booking paid outside the app has no id, so use the
   provider's own dashboard.
 
+## No-show and late-cancel fees
+
+The studio can charge for a missed visit. Open **Admin → No-Show & Client Page**.
+
+The panel has three fee rules:
+
+1. **Keep the deposit.** The studio keeps the money the client already paid.
+   Nothing new is charged.
+2. **Take a share of the visit total.** The fee is a percent of the total.
+   Money already paid comes first, then the card hold. The rest is collected
+   in person.
+3. **Take the whole card hold.** The studio charges the full amount held on the
+   card at booking. The rest of the hold goes back to the client.
+
+A switch controls a late cancellation. When it is on, a cancel inside the
+cancellation window keeps the deposit. When it is off, the client gets the
+money back.
+
+The **Note shown to the client** appears on the client's own booking page.
+
+To record a missed visit, press **No-show** on the booking row. The app marks
+the visit, then keeps or takes the fee the rule allows. It never sends money
+back on this path. A visit that is already finished cannot be marked.
+
+The setting is `noShowConfig`.
+
+## Tax on prices and invoices
+
+Open **Admin → Revenue & PDF Reports** and find the **Tax on visits** card.
+
+1. Turn tax on and give it a name, for example `Sales tax`.
+2. Set the rate. Decimals work, for example `7.25`.
+3. Choose how the price is read:
+   - **Inside the price**: the listed price already holds the tax. The tax is
+     taken out of the total.
+   - **Added on top**: the tax is added at booking, so the client pays more
+     than the listed price.
+4. Add the tax number when the studio has one. It shows on the invoice.
+
+The booking total always equals what the client pays. The tax part is saved on
+the booking, so a later report can explain it. The receipt and the invoice show
+the subtotal, the tax label and rate, the tax amount and the total.
+
+The public booking page shows the same numbers, so the estimate and the charge
+never differ.
+
+### CSV export
+
+The same tab has three download buttons:
+
+- **Bookings**: one row per visit, with money, tax, refunds and status.
+- **Payments**: one row per visit, with the money taken, the refunds and the balance.
+- **Clients**: one row per client, with contact details.
+
+Money is written as a decimal amount, not cents. Dates are ISO dates. The file
+opens in a spreadsheet.
+
+The setting is `taxConfig`. The export route is `GET /api/admin/export`.
+
+## Prepaid packs, gift cards and credit
+
+Open **Admin → Gift Cards & Credit**.
+
+1. Turn credit on. Turn gift cards on if the studio offers them.
+2. Set the expiry in months. `0` means the credit never expires.
+3. Make a credit: pick pack, gift card or plain credit, then set the money, the
+   number of visits and the client or buyer.
+4. The app makes a code such as `FGGC-8HK2`. The client shows it at the desk.
+5. When the recipient email is set, the app emails the code and the message to
+   the recipient. The reply says whether the email went out.
+
+To spend credit on a visit, type the credit code and the booking code in the
+**Use credit** form. The app takes the smaller of the balance and what the
+visit still owes. It writes a line in the credit history and lowers the money
+left on the visit.
+
+Credit is never charged again. A payment link, a hold charge and a no-show fee
+all stop at the money still owed, so a credit-paid visit cannot be billed
+twice.
+
+**Void** returns nothing to the client. Use it only for a code the studio made
+by mistake.
+
+The setting is `creditsConfig`.
+
+## Client page
+
+A client can see their own visits without a password.
+
+1. The client opens `/client` and types their email address.
+2. The app sends a one-use sign-in link. The link life is set in
+   **Admin → No-Show & Client Page**; 30 minutes is the default.
+3. The page lists every visit, with the money paid, held and owed. It also
+   lists the dogs and a link to each private visit page.
+4. **Book again** appears when the studio allows it.
+
+The page answers the same way for every email address, so it cannot be used to
+find out who is a client. The app sends the link only when the address exists
+and email is set up. The session lasts 60 days and is stored in an HttpOnly
+cookie.
+
+The setting is `clientAccountConfig`.
+
+## Owner alerts
+
+Open **Admin → Alerts & Client Data**.
+
+1. Turn alerts on and set the email address that should get them.
+2. Choose what raises an alert:
+   - a payment move that fails, such as a missing key or a provider refusal;
+   - a webhook that fails to save;
+   - an error spike, when the error count in the last hour passes the limit.
+3. Press **Send test alert** to check the address.
+
+One alert key sends at most one email every 10 minutes, so a repeated fault does
+not fill the inbox. Alerts are sent only when alerts are on, the address is set
+and email is set up. An alert never stops the request that caused it.
+
+The setting is `alertConfig`.
+
+## Client data export and erase
+
+Privacy law gives a client the right to a copy of their data and to have it
+erased. Open **Admin → Alerts & Client Data**, pick the client, then:
+
+- **Download JSON** gives one file with the client, the dogs, the visits, the
+  messages, the reviews and the credit.
+- **Download CSV** gives the same records in a flat file.
+- **Erase** needs the client name typed exactly. The app then removes the
+  client, the dogs, the visits, the messages, the reviews, the credit and the
+  sign-in sessions, and writes an audit line with the counts.
+
+Erase is refused when a card hold is still live or a visit still owes money.
+Settle those first, or cancel the visit.
+
+## Reviews
+
+Open **Admin → Reviews & Waitlist**.
+
+1. Turn reviews on and choose the delay in hours after a visit.
+2. Choose email, SMS or both.
+3. Choose whether a review appears at once. When it does not, a review below
+   the star limit waits for the studio.
+
+The existing reminder job sends the review request. There is no second job to
+schedule. A visit must be finished and the delay must have passed. A message
+that fails keeps its place, so the next run tries again.
+
+The client opens `/review?t=<token>`. Each link works one time. The admin can
+publish or hide any review.
+
+The setting is `reviewsConfig`.
+
+## Waiting list
+
+A client who wants an earlier slot opens `/waitlist` and gives a name, an email
+or phone number, and the groom and day they want. The booking page links to
+this page when a day has no free slot.
+
+Open **Admin → Reviews & Waitlist** to see the list. Each entry has a state:
+`waiting`, `offered`, `filled` or `closed`. **Send offer** sends a real email or
+SMS with a link to the booking page. A failed send leaves the state alone.
+
+When a day is full, the public slot list also reports how many clients wait for
+that day.
+
+## Groomers and time off
+
+Open **Admin → Groomers & Time Off**.
+
+1. Add each groomer with a name, a colour for the calendar and a commission
+   share. The share is a percent of the visit total.
+2. Turn a groomer off when they leave. Past visits keep their record.
+3. Add time off: a date, a start time, an end time and a reason. Choose one
+   groomer, or leave the groomer empty to shut the whole studio.
+
+The public slot list drops any slot that runs into a closed window. A block for
+one groomer only removes that groomer, so the studio can still take the visit.
+
+## Licence
+
+Open **Admin → Licence**.
+
+The licence is a text key in the form `FG1.<payload>.<signature>`. The app
+checks the signature with the public key in `src/lib/licence-verify.ts`. Set
+`LICENCE_PUBLIC_KEY` in the server environment to use a different key.
+
+Make a key for a customer:
+
+```bash
+LICENCE_PRIVATE_KEY="$(cat vendor-private-key.txt)" \
+  npx tsx scripts/make-licence.ts --licensee "Studio Name" --plan studio --months 12
+```
+
+The command prints one key. Send it to the customer and keep the private key
+off the server.
+
+A bad, missing or expired key never locks the studio. The admin panel shows a
+note, and the groomer can keep working. The health check reports the licence
+state and the licensee name.
+
+Set an update address in the same tab to let the app ask for the newest
+version. The app makes no network call when the address is empty.
+
+The setting is `licenceConfig`.
+
+## Browser tests
+
+`npm run e2e` runs the Playwright suite in `e2e/`.
+
+The suite needs:
+
+- a running studio at `E2E_BASE_URL` (default `http://127.0.0.1:3000`);
+- `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` for the admin tests;
+- the browser once: `npx playwright install chromium`.
+
+Without the two admin values the admin tests skip with a reason. Without a free
+slot the booking test skips with a reason. Nothing fails because the studio is
+not set up.
+
+A booking test writes one real client, one dog and one visit. Run it on a test
+install, or erase the client from the admin panel afterwards. Read `e2e/README.md`
+for the exact steps.
+
 ## Client self-service link
 
 1. The confirmation email carries a private link:
@@ -448,6 +681,24 @@ applies to every gateway and to every new booking.
 4. A cancel inside the window keeps the money. The studio decides what to do.
 5. The token is random, and anyone with the link can act on that one booking.
    Do not publish it.
+
+## Settings names
+
+These settings live in the row `site_settings.id = 1`. The admin panel is the
+normal way to change them.
+
+| Name | Tab |
+| --- | --- |
+| `paymentConfig` | Payment Gateways |
+| `noShowConfig` | No-Show & Client Page |
+| `clientAccountConfig` | No-Show & Client Page |
+| `taxConfig` | Revenue & PDF Reports |
+| `creditsConfig` | Gift Cards & Credit |
+| `reviewsConfig` | Reviews & Waitlist |
+| `alertConfig` | Alerts & Client Data |
+| `licenceConfig` | Licence |
+| `messagingConfig` | SMS, Email & Sync |
+| `calendarSyncConfig` | SMS, Email & Sync |
 
 ## Audit log
 
@@ -503,7 +754,8 @@ script, or the browser blocks it.
 
 - `database`: `ok` when a query runs;
 - `payments`: one true or false per gateway, true when its keys are saved;
-- `webhooks.lastReceivedAt`: the newest provider webhook the app accepted.
+- `webhooks.lastReceivedAt`: the newest provider webhook the app accepted;
+- `licence`: the licence state and the licensee name, with no key value.
 
 A red gateway row in **Admin → System → Backups & Error Log** means the switch
 is on but the keys are missing. The same page shows the webhook time; `none yet`

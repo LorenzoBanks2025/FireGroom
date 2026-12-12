@@ -43,7 +43,9 @@ export async function captureBookingPayment(bookingCode: string): Promise<Captur
   const currency = settingsRow?.currency ?? 'USD';
 
   const held = Math.max(0, booking.amountAuthorizedCents);
-  const amountCents = Math.max(1, Math.min(held || booking.totalCents, booking.totalCents));
+  // Credit spent on the visit already pays part of it, so the charge stops there.
+  const owed = Math.max(0, booking.totalCents - booking.creditAppliedCents);
+  const amountCents = Math.max(1, Math.min(held || owed, owed));
 
   let result: { ok: boolean; reference?: string; error?: string };
 

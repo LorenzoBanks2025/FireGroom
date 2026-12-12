@@ -8,7 +8,7 @@ import { getPublicSiteBundle } from '../../src/lib/public-data.ts';
 export const dynamic = 'force-dynamic';
 
 export default async function BookingPage() {
-  const { settings, services, publicGateways, paymentTiming, depositPercent } =
+  const { settings, services, publicGateways, paymentTiming, depositPercent, taxConfig } =
     await getPublicSiteBundle();
 
   return (
@@ -20,6 +20,7 @@ export default async function BookingPage() {
           publicGateways={publicGateways}
           paymentTiming={paymentTiming}
           depositPercent={depositPercent}
+          taxConfig={taxConfig}
         />
       </Suspense>
     </PublicShell>

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSecret } from '../../../../src/lib/secrets.ts';
+import { sendOwnerAlert } from '../../../../src/lib/alerts.ts';
 import {
   parseSquareEvent,
   verifySquareSignature,
@@ -75,6 +76,18 @@ export async function POST(req: Request) {
   } catch (error) {
     // Answer Square with an error so it retries the event.
     console.error('Square webhook update failed:', error);
+    void sendOwnerAlert({
+      key: `square-webhook:${event.code ?? 'unknown'}`,
+      subject: `FireGroom: Square payment not saved (${event.code ?? 'unknown'})`,
+      body: [
+        'A Square webhook arrived, but the booking was not updated.',
+        `Booking: ${event.code ?? 'unknown'}`,
+        `Event: ${event.type}`,
+        `Reason: ${error instanceof Error ? error.message : String(error)}`,
+        '',
+        'Square will retry. Check System -> Backups & Error Log if it stays open.',
+      ].join('\n'),
+    });
     return NextResponse.json({ error: 'Could not save the payment.' }, { status: 500 });
   }
 

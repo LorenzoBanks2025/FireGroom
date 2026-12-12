@@ -8,7 +8,11 @@
     "db:push": "drizzle-kit push --config src/db/drizzle.config.ts",
     "start": "next start",
     "lint": "eslint .",
-    "test": "tsx --test src/lib/booking-logic.test.ts src/lib/totp.test.ts src/lib/calendar-feed.test.ts src/lib/reminders.test.ts src/lib/booking-manage.test.ts src/lib/payments/payment-rules.test.ts",
+    "test": "tsx --test src/lib/booking-logic.test.ts src/lib/totp.test.ts src/lib/calendar-feed.test.ts src/lib/reminders.test.ts src/lib/booking-manage.test.ts src/lib/payments/payment-rules.test.ts src/lib/payments/no-show.test.ts src/lib/tax.test.ts src/lib/credits.test.ts src/lib/client-account.test.ts src/lib/alerts.test.ts src/lib/reviews.test.ts src/lib/staff.test.ts src/lib/licence.test.ts",
+    "payments:smoke": "tsx scripts/payments-smoke.ts",
+    "licence": "tsx scripts/make-licence.ts",
+    "e2e": "playwright test",
+    "e2e:list": "playwright test --list",
     "backup": "tsx scripts/backup.ts",
     "backup:restore": "tsx scripts/restore.ts",
     "clean": "next clean"
@@ -32,6 +36,7 @@
     "tailwind-merge": "^3.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@semantic-release/changelog": "^6.0.3",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/git": "^10.0.1",

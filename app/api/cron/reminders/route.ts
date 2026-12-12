@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { sendDueReminders } from '../../../../src/lib/reminders.ts';
+import { sendDueReviewRequests } from '../../../../src/lib/reviews.ts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,8 +33,11 @@ async function run(req: Request) {
   }
 
   try {
+    // The same secret runs both jobs. The reminder job keeps its own
+    // behaviour and its own counters, so neither can hide the other.
     const result = await sendDueReminders();
-    return NextResponse.json({ ok: true, ...result });
+    const reviewRequests = await sendDueReviewRequests();
+    return NextResponse.json({ ok: true, ...result, reviewRequests });
   } catch (error) {
     console.error('Reminder job error:', error);
     return NextResponse.json({ error: 'Reminder job failed.' }, { status: 500 });

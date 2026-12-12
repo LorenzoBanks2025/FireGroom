@@ -12,7 +12,13 @@ import {
   LogOut,
   Mail,
   DatabaseBackup,
+  BadgeCheck,
+  Bell,
+  Scissors,
+  Gift,
   Palette,
+  ShieldAlert,
+  Star,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -43,6 +49,12 @@ import SecretsTab from './SecretsTab.tsx';
 import SecurityTab from './SecurityTab.tsx';
 import AuditLogTab from './AuditLogTab.tsx';
 import SystemTab from './SystemTab.tsx';
+import PoliciesTab from './PoliciesTab.tsx';
+import GiftPacksTab from './GiftPacksTab.tsx';
+import ReviewsWaitlistTab from './ReviewsWaitlistTab.tsx';
+import AlertsPrivacyTab from './AlertsPrivacyTab.tsx';
+import StaffTab from './StaffTab.tsx';
+import LicenceTab from './LicenceTab.tsx';
 import Preloader from '../ui/Preloader.tsx';
 import { THEME_LIST } from '../../lib/themes.ts';
 import { adminLogoFontStack, normalizeAdminBranding } from '../../lib/branding.ts';
@@ -57,8 +69,12 @@ import type {
 type AdminTab =
   | 'bookings'
   | 'clients'
+  | 'staff'
+  | 'gifts'
+  | 'reviews'
   | 'messaging'
   | 'payments'
+  | 'policies'
   | 'pages'
   | 'blog'
   | 'themes'
@@ -70,6 +86,8 @@ type AdminTab =
   | 'secrets'
   | 'security'
   | 'audit'
+  | 'privacy'
+  | 'licence'
   | 'system';
 
 interface OverviewPayload {
@@ -117,8 +135,12 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'bookings', label: 'Today & Calendar', icon: Calendar },
       { id: 'clients', label: 'Clients & Dogs', icon: Users },
+      { id: 'staff', label: 'Groomers & Time Off', icon: Scissors },
+      { id: 'gifts', label: 'Gift Cards & Credit', icon: Gift },
+      { id: 'reviews', label: 'Reviews & Waitlist', icon: Star },
       { id: 'messaging', label: 'SMS, Email & Sync', icon: Mail },
       { id: 'payments', label: 'Payment Gateways', icon: CreditCard },
+      { id: 'policies', label: 'No-Show & Client Page', icon: ShieldAlert },
     ],
   },
   {
@@ -145,6 +167,8 @@ const NAV_GROUPS: Array<{
       { id: 'secrets', label: 'API Keys & Secrets', icon: KeyRound },
       { id: 'security', label: 'Sign-In Security', icon: ShieldCheck },
       { id: 'audit', label: 'Audit log', icon: ScrollText },
+      { id: 'privacy', label: 'Alerts & Client Data', icon: Bell },
+      { id: 'licence', label: 'Licence', icon: BadgeCheck },
       { id: 'system', label: 'Backups & Error Log', icon: DatabaseBackup },
     ],
   },
@@ -397,6 +421,66 @@ export default function AdminWorkspace({
               mode="payments"
               settings={data.settings}
               notificationLogs={data.notificationLogs}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'staff' && (
+            <StaffTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'licence' && (
+            <LicenceTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'gifts' && (
+            <GiftPacksTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'reviews' && (
+            <ReviewsWaitlistTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'policies' && (
+            <PoliciesTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'privacy' && (
+            <AlertsPrivacyTab
+              settings={data.settings}
               bearerToken={bearerToken}
               onSettingsUpdated={(next) =>
                 setData((prev) => (prev ? { ...prev, settings: next } : prev))

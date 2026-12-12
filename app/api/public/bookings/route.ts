@@ -32,6 +32,7 @@ import { createAchCheckout } from '../../../../src/lib/payments/ach.ts';
 import { newManageToken } from '../../../../src/lib/payments/shared.ts';
 import { buildChargePlan } from '../../../../src/lib/payments/plan.ts';
 import { verifyCaptcha } from '../../../../src/lib/captcha.ts';
+import { computeTax, formatMoney, formatTaxLine } from '../../../../src/lib/tax.ts';
 import { getSecret } from '../../../../src/lib/secrets.ts';
 import type {
   BookingDogLineItem,
@@ -255,6 +256,13 @@ export async function POST(req: Request) {
 
     const [settingsRow] = await db.select().from(siteSettings).limit(1);
 
+    // Tax follows one rule: the visit total is always what the client pays.
+    // Tax is either a part of that total or an amount added on top of it.
+    const taxBreakdown = computeTax({
+      totalCents: calc.finalTotalCents,
+      config: settingsRow?.taxConfig,
+    });
+
     // Only the methods this studio turned on are accepted.
     const paymentCfg = settingsRow?.paymentConfig as PaymentConfig | undefined;
     const enabledGateways = new Set(
@@ -274,7 +282,7 @@ export async function POST(req: Request) {
       gateway: paymentGateway,
       timing: (paymentCfg?.paymentTiming ?? 'pay_now') as PaymentTiming,
       depositPercent: Number(paymentCfg?.depositPercent ?? 0),
-      totalCents: calc.finalTotalCents,
+      totalCents: taxBreakdown.totalCents,
       currency: settingsRow?.currency ?? 'USD',
     });
     const depositPercent = plan.depositPercent;
@@ -476,7 +484,8 @@ export async function POST(req: Request) {
         nextOccurrenceDate,
         paymentGateway,
         paymentStatus: 'pending',
-        totalCents: calc.finalTotalCents,
+        totalCents: taxBreakdown.totalCents,
+        taxCents: taxBreakdown.taxCents,
         // The private key for the client cancel or move link.
         manageToken,
         items: lineItems,
@@ -526,10 +535,21 @@ export async function POST(req: Request) {
     }
     if (emailEnabled && messaging) {
       const subject = renderTemplateString(messaging.confirmEmailSubject, templateVars);
+      const currency = settingsRow?.currency ?? 'USD';
+      const taxLine = formatTaxLine(taxBreakdown, currency);
       const text = [
         `Your ${lineItems.map((i) => `${i.dogName} (${i.serviceName})`).join(', ')} appointment is booked.`,
         `Date: ${appointmentDate} at ${appointmentTime}`,
         `Booking code: ${bookingCode}`,
+        '',
+        `Visit total: ${formatMoney(taxBreakdown.totalCents, currency)}`,
+        ...(taxBreakdown.taxCents > 0 && taxLine
+          ? [
+              taxBreakdown.pricesIncludeTax
+                ? `${taxLine} is included in the total.`
+                : `${taxLine} is added to the total.`,
+            ]
+          : []),
         '',
         `Change or cancel this visit: ${manageUrl}`,
         '',
@@ -648,7 +668,12 @@ export async function POST(req: Request) {
           clientEmail: client.email,
           clientPhone: client.phone,
         },
-        pricingBreakdown: calc,
+        pricingBreakdown: {
+          ...calc,
+          taxCents: taxBreakdown.taxCents,
+          finalTotalCents: taxBreakdown.totalCents,
+        },
+        taxBreakdown,
         calendarLinks,
         checkoutUrl,
         manageUrl,

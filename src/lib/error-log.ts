@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { errorLogs } from '../db/schema.ts';
+import { checkErrorSpike } from './alerts.ts';
 
 export interface ErrorContext {
   route?: string;
@@ -54,6 +55,9 @@ export async function logServerError(
         `DELETE FROM error_logs WHERE created_at < now() - interval '${RETENTION_DAYS} days'`,
       ),
     );
+    // A burst of errors tells the owner at once. This never blocks the log
+    // and never changes the answer the request already gave.
+    void checkErrorSpike().catch(() => undefined);
   } catch (logError) {
     console.error('Could not save the error log entry:', message, logError);
   }

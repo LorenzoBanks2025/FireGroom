@@ -4,6 +4,7 @@ import { db } from '../db/index.ts';
 import { blogPosts, cmsPages, services, siteSettings } from '../db/schema.ts';
 import { ensureSeeded } from '../db/seed.ts';
 import { captchaSiteKey } from './captcha.ts';
+import { normalizeTaxConfig } from './tax.ts';
 import { toPuckData } from './puck/data.ts';
 import { normalizeAdminBranding } from './branding.ts';
 import type {
@@ -14,6 +15,7 @@ import type {
   PublicSiteSettings,
   ServiceItem,
   SiteSettingsData,
+  TaxConfig,
 } from './types.ts';
 
 export interface PublicGateway {
@@ -30,6 +32,8 @@ export interface PublicSiteBundle {
   depositPercent: number;
   /** When the studio takes the money: now, hold for pickup, or at pickup. */
   paymentTiming: PaymentTiming;
+  /** Tax rule, so the page shows the same total the server charges. */
+  taxConfig: TaxConfig;
   services: ServiceItem[];
   pages: CmsPageData[];
   posts: BlogPostItem[];
@@ -138,6 +142,7 @@ async function loadPublicSiteBundle(): Promise<PublicSiteBundle> {
       rawPayment?.paymentTiming === 'authorize' || rawPayment?.paymentTiming === 'pay_at_pickup'
         ? rawPayment.paymentTiming
         : 'pay_now',
+    taxConfig: normalizeTaxConfig(settingsRow.taxConfig),
     services: serviceRows as unknown as ServiceItem[],
     pages: pageRows.map((p) => ({
       ...p,
@@ -156,6 +161,7 @@ const emptyBundle = (): PublicSiteBundle => ({
   publicGateways: [],
   depositPercent: 0,
   paymentTiming: 'pay_now',
+  taxConfig: normalizeTaxConfig(null),
   services: [],
   pages: [],
   posts: [],

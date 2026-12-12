@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getSecret } from '../../../../src/lib/secrets.ts';
+import { sendOwnerAlert } from '../../../../src/lib/alerts.ts';
 import {
   findBookingCodeByReference,
   markDisputed,
@@ -100,8 +101,19 @@ export async function POST(req: Request) {
     }
   } catch (error) {
     // The webhook answers 200 below so GoCardless stops retrying a broken
-    // body. The error is logged for the studio.
+    // body. The error is logged for the studio, and the owner gets a note
+    // because a bank payment may now be missing from the calendar.
     console.error('GoCardless webhook error:', error);
+    void sendOwnerAlert({
+      key: 'gocardless-webhook',
+      subject: 'FireGroom: GoCardless payment not saved',
+      body: [
+        'A GoCardless webhook arrived, but the booking was not updated.',
+        `Reason: ${error instanceof Error ? error.message : String(error)}`,
+        '',
+        'Check the bank payment against the booking list today.',
+      ].join('\n'),
+    });
   }
 
   return NextResponse.json({ received: true });

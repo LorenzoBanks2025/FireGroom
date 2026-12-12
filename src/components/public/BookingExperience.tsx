@@ -24,6 +24,7 @@ import {
 } from '../../lib/booking-logic.ts';
 import TurnstileWidget from './TurnstileWidget.tsx';
 import { buildChargePlan } from '../../lib/payments/plan.ts';
+import { computeTax, formatTaxRate } from '../../lib/tax.ts';
 import type {
   BookingRecord,
   DogSize,
@@ -32,6 +33,7 @@ import type {
   RecurrenceCadence,
   ServiceItem,
   PublicSiteSettings,
+  TaxConfig,
 } from '../../lib/types.ts';
 
 interface PublicGateway {
@@ -56,6 +58,8 @@ interface BookingExperienceProps {
   /** Money rule from the studio settings, when the page can pass it. */
   paymentTiming?: PaymentTiming;
   depositPercent?: number;
+  /** Tax rule from the studio settings. Empty means no tax line. */
+  taxConfig?: TaxConfig;
   initialTab?: string;
   initialServiceId?: number;
   initialSize?: DogSize;
@@ -101,6 +105,7 @@ export default function BookingExperience({
   publicGateways,
   paymentTiming,
   depositPercent = 0,
+  taxConfig,
   initialTab = 'book',
   initialServiceId,
   initialSize = 'medium',
@@ -297,6 +302,14 @@ export default function BookingExperience({
   const studioTiming: PaymentTiming | undefined =
     paymentTiming ?? (settings as { paymentTiming?: PaymentTiming }).paymentTiming;
 
+  // Tax comes last, so the client sees the same total the server charges.
+  const tax = useMemo(
+    () => computeTax({ totalCents: totals.finalTotalCents, config: taxConfig ?? null }),
+    [totals.finalTotalCents, taxConfig],
+  );
+  const visitTotalCents = tax.totalCents;
+  const money = (cents: number) => formatCurrencyCents(cents, settings.currency);
+
   /** What the client does at booking with the current choice. */
   const chargePlan = useMemo(() => {
     if (!studioTiming) return null;
@@ -304,10 +317,10 @@ export default function BookingExperience({
       gateway: paymentGateway,
       timing: studioTiming,
       depositPercent,
-      totalCents: totals.finalTotalCents,
+      totalCents: visitTotalCents,
       currency: settings.currency,
     });
-  }, [studioTiming, paymentGateway, depositPercent, totals.finalTotalCents, settings.currency]);
+  }, [studioTiming, paymentGateway, depositPercent, visitTotalCents, settings.currency]);
 
   function addDog() {
     setDogs((prev) => [
@@ -1194,9 +1207,20 @@ export default function BookingExperience({
                         Checking open studio slots...
                       </p>
                     ) : slots.length === 0 ? (
-                      <p className="text-sm" style={{ color: theme.palette.muted }}>
-                        The studio is closed on this day. Please pick another date.
-                      </p>
+                      <div className="space-y-2">
+                        <p className="text-sm" style={{ color: theme.palette.muted }}>
+                          The studio is closed on this day. Please pick another date.
+                        </p>
+                        <a
+                          href={`/waitlist?service=${encodeURIComponent(
+                            packages.find((p) => p.id === dogs[0]?.serviceId)?.name ?? '',
+                          )}&date=${encodeURIComponent(appointmentDate)}`}
+                          className="text-xs font-semibold underline underline-offset-2"
+                          style={{ color: theme.palette.accent }}
+                        >
+                          Ask for an earlier opening
+                        </a>
+                      </div>
                     ) : (
                       <div className="flex flex-wrap gap-2.5">
                         {slots.map((slot) => {
@@ -1228,6 +1252,17 @@ export default function BookingExperience({
                           );
                         })}
                       </div>
+                    )}
+                    {!loadingSlots && slots.length > 0 && slots.every((slot) => !slot.available) && (
+                      <a
+                        href={`/waitlist?service=${encodeURIComponent(
+                          packages.find((p) => p.id === dogs[0]?.serviceId)?.name ?? '',
+                        )}&date=${encodeURIComponent(appointmentDate)}`}
+                        className="inline-block text-xs font-semibold underline underline-offset-2"
+                        style={{ color: theme.palette.accent }}
+                      >
+                        Every time is booked. Ask for an earlier opening
+                      </a>
                     )}
                   </div>
                 </section>
@@ -1567,9 +1602,16 @@ export default function BookingExperience({
                       className="text-lg font-bold tabular-nums"
                       style={{ color: theme.palette.ink }}
                     >
-                      {formatCurrencyCents(totals.finalTotalCents, settings.currency)}
+                      {money(visitTotalCents)}
                     </span>
                   </div>
+                  {tax.enabled && tax.taxCents > 0 && (
+                    <p className="text-xs" style={{ color: theme.palette.muted }}>
+                      {tax.pricesIncludeTax
+                        ? `Includes ${tax.label} (${formatTaxRate(tax.ratePercent)}) of ${money(tax.taxCents)}`
+                        : `${tax.label} (${formatTaxRate(tax.ratePercent)}) ${money(tax.taxCents)} added to the total`}
+                    </p>
+                  )}
                 </section>
                 )}
 
@@ -1692,9 +1734,17 @@ export default function BookingExperience({
                   <div className="flex items-center justify-between pt-2 text-base font-bold">
                     <span style={{ color: theme.palette.ink }}>Total Estimate</span>
                     <span className="tabular-nums" style={{ color: theme.palette.ink }}>
-                      {formatCurrencyCents(totals.finalTotalCents, settings.currency)}
+                      {money(visitTotalCents)}
                     </span>
                   </div>
+
+                  {tax.enabled && tax.taxCents > 0 && (
+                    <p className="text-xs leading-relaxed" style={{ color: theme.palette.muted }}>
+                      {tax.pricesIncludeTax
+                        ? `Includes ${tax.label} (${formatTaxRate(tax.ratePercent)}) of ${money(tax.taxCents)}.`
+                        : `${tax.label} (${formatTaxRate(tax.ratePercent)}) ${money(tax.taxCents)} is added at checkout.`}
+                    </p>
+                  )}
 
                   <div className="flex items-center gap-2 text-xs pt-1" style={{ color: theme.palette.muted }}>
                     <Clock className="w-4 h-4 shrink-0" />

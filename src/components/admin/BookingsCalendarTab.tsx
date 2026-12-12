@@ -194,6 +194,39 @@ export default function BookingsCalendarTab({
     }
   }
 
+  /** Marks a missed visit, then keeps or takes the fee the policy allows. */
+  async function markNoShow(booking: BookingRecord) {
+    setBusyId(booking.id);
+    setFeedback('');
+    try {
+      const res = await fetch('/api/admin/bookings/no-show', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ bookingCode: booking.bookingCode, mode: 'charge' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.booking) {
+        onBookingUpdated(data.booking);
+        setFeedbackTone('ok');
+        setFeedback(
+          data.moneyNote ??
+            `${booking.bookingCode} is marked as a no-show.`,
+        );
+      } else {
+        setFeedbackTone('error');
+        setFeedback(data.error ?? 'The no-show was not recorded.');
+      }
+    } catch {
+      setFeedbackTone('error');
+      setFeedback('The no-show request failed. Please try again.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   /** Charges a card hold. The provider takes the money, then we mark it paid. */
   async function chargeHold(booking: BookingRecord) {
     setBusyId(booking.id);
@@ -310,7 +343,13 @@ export default function BookingsCalendarTab({
     }
 
     y += 10;
-    const rows: Array<[string, string]> = [
+    const rows: Array<[string, string]> = [];
+    // Tax is inside the visit total, so the invoice can show both parts.
+    if ((b.taxCents ?? 0) > 0) {
+      rows.push(['Subtotal', money(b.totalCents - b.taxCents)]);
+      rows.push(['Tax', money(b.taxCents)]);
+    }
+    rows.push(
       ['Total', money(b.totalCents)],
       ['Paid', money(b.amountPaidCents ?? 0)],
       ['Refunded', money(b.refundedCents ?? 0)],
@@ -318,7 +357,7 @@ export default function BookingsCalendarTab({
         'Balance due',
         money(Math.max(0, b.totalCents - (b.amountPaidCents ?? 0) + (b.refundedCents ?? 0))),
       ],
-    ];
+    );
     for (const [label, value] of rows) {
       doc.text(label, 48, y);
       doc.text(value, 500, y, { align: 'right' });
@@ -665,6 +704,21 @@ export default function BookingsCalendarTab({
                         >
                           <Copy className="w-3.5 h-3.5" />
                           {busyId === b.id ? 'Making…' : 'Payment link'}
+                        </button>
+                      )}
+
+                    {!b.noShow &&
+                      b.status !== 'cancelled' &&
+                      b.status !== 'completed' && (
+                        <button
+                          type="button"
+                          onClick={() => markNoShow(b)}
+                          disabled={busyId === b.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-amber-200 text-amber-800 rounded-md hover:bg-amber-50 whitespace-nowrap shrink-0 disabled:opacity-60"
+                          title="Mark the visit as missed and apply the studio no-show rule"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          {busyId === b.id ? 'Saving…' : 'No-show'}
                         </button>
                       )}
 
