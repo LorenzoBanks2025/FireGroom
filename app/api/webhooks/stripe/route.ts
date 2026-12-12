@@ -3,12 +3,13 @@ import { eq } from 'drizzle-orm';
 import { db } from '../../../../src/db/index.ts';
 import { bookings } from '../../../../src/db/schema.ts';
 import { verifyStripeSignature } from '../../../../src/lib/payments/stripe.ts';
+import { getSecret } from '../../../../src/lib/secrets.ts';
 
 export const dynamic = 'force-dynamic';
 
 /** Stripe marks the booking paid only after a signed webhook arrives. */
 export async function POST(req: Request) {
-  const secret = process.env['STRIPE_WEBHOOK_SECRET'];
+  const secret = await getSecret('STRIPE_WEBHOOK_SECRET');
   if (!secret) {
     return NextResponse.json({ error: 'Stripe webhook is not configured.' }, { status: 503 });
   }

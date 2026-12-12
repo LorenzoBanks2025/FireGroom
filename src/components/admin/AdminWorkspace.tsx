@@ -7,6 +7,7 @@ import {
   BookOpen,
   Calendar,
   CreditCard,
+  KeyRound,
   Layout,
   LogOut,
   Mail,
@@ -35,6 +36,7 @@ import MessagingPaymentsTab from './MessagingPaymentsTab.tsx';
 import RevenueFinanceTab from './RevenueFinanceTab.tsx';
 import StudioConfigTab from './StudioConfigTab.tsx';
 import BrandingTab from './BrandingTab.tsx';
+import SecretsTab from './SecretsTab.tsx';
 import Preloader from '../ui/Preloader.tsx';
 import { THEME_LIST } from '../../lib/themes.ts';
 import { adminLogoFontStack, normalizeAdminBranding } from '../../lib/branding.ts';
@@ -58,7 +60,8 @@ type AdminTab =
   | 'revenue'
   | 'services'
   | 'business'
-  | 'branding';
+  | 'branding'
+  | 'secrets';
 
 interface OverviewPayload {
   settings: SiteSettingsData;
@@ -125,6 +128,12 @@ const NAV_GROUPS: Array<{
       { id: 'services', label: 'Services & Hours', icon: Sliders },
       { id: 'business', label: 'Logo & Business Info', icon: Settings },
       { id: 'branding', label: 'Admin Panel Branding', icon: Sparkles },
+    ],
+  },
+  {
+    heading: 'System',
+    items: [
+      { id: 'secrets', label: 'API Keys & Secrets', icon: KeyRound },
     ],
   },
 ];
@@ -462,6 +471,10 @@ export default function AdminWorkspace({
               bearerToken={bearerToken}
               onSaved={loadOverview}
             />
+          )}
+
+          {activeTab === 'secrets' && (
+            <SecretsTab bearerToken={bearerToken} />
           )}
         </main>
       </div>

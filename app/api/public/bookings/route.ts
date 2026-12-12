@@ -453,7 +453,7 @@ export async function POST(req: Request) {
 
     // Card payments go to Stripe Checkout. The webhook marks the booking paid.
     let checkoutUrl: string | null = null;
-    if (paymentGateway === 'stripe' && isStripeConfigured()) {
+    if (paymentGateway === 'stripe' && (await isStripeConfigured())) {
       const session = await createCheckoutSession({
         bookingId: createdBooking.id,
         bookingCode,

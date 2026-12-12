@@ -8,12 +8,15 @@ export interface SmsResult {
   error?: string;
 }
 
-export function isSmsConfigured(): boolean {
-  return Boolean(
-    process.env['TWILIO_ACCOUNT_SID'] &&
-      process.env['TWILIO_AUTH_TOKEN'] &&
-      process.env['TWILIO_FROM_NUMBER'],
-  );
+import { getSecret } from '../secrets.ts';
+
+export async function isSmsConfigured(): Promise<boolean> {
+  const values = await Promise.all([
+    getSecret('TWILIO_ACCOUNT_SID'),
+    getSecret('TWILIO_AUTH_TOKEN'),
+    getSecret('TWILIO_FROM_NUMBER'),
+  ]);
+  return values.every(Boolean);
 }
 
 export async function sendSms({
@@ -23,9 +26,11 @@ export async function sendSms({
   to: string;
   body: string;
 }): Promise<SmsResult> {
-  const sid = process.env['TWILIO_ACCOUNT_SID'];
-  const token = process.env['TWILIO_AUTH_TOKEN'];
-  const from = process.env['TWILIO_FROM_NUMBER'];
+  const [sid, token, from] = await Promise.all([
+    getSecret('TWILIO_ACCOUNT_SID'),
+    getSecret('TWILIO_AUTH_TOKEN'),
+    getSecret('TWILIO_FROM_NUMBER'),
+  ]);
   if (!sid || !token || !from) {
     return {
       status: 'skipped',

@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
+import { getSecret } from '../secrets.ts';
 
 /**
  * Stripe Checkout through the REST API, no SDK needed.
- * Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to turn it on.
+ * Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in the admin panel or the environment.
  */
 export const CARD_GATEWAYS = ['stripe', 'paypal', 'authorize_net'] as const;
 
-export function isStripeConfigured(): boolean {
-  return Boolean(process.env['STRIPE_SECRET_KEY']);
+export async function isStripeConfigured(): Promise<boolean> {
+  return Boolean(await getSecret('STRIPE_SECRET_KEY'));
 }
 
 export interface CheckoutSession {
@@ -32,7 +33,7 @@ export async function createCheckoutSession({
   customerEmail: string;
   origin: string;
 }): Promise<CheckoutSession | null> {
-  const key = process.env['STRIPE_SECRET_KEY'];
+  const key = await getSecret('STRIPE_SECRET_KEY');
   if (!key) return null;
 
   const body = new URLSearchParams();

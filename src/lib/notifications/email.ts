@@ -8,8 +8,14 @@ export interface EmailResult {
   error?: string;
 }
 
-export function isEmailConfigured(): boolean {
-  return Boolean(process.env['RESEND_API_KEY'] && process.env['EMAIL_FROM']);
+import { getSecret } from '../secrets.ts';
+
+export async function isEmailConfigured(): Promise<boolean> {
+  const [key, from] = await Promise.all([
+    getSecret('RESEND_API_KEY'),
+    getSecret('EMAIL_FROM'),
+  ]);
+  return Boolean(key && from);
 }
 
 export async function sendEmail({
@@ -25,8 +31,10 @@ export async function sendEmail({
   html?: string;
   fromName?: string;
 }): Promise<EmailResult> {
-  const key = process.env['RESEND_API_KEY'];
-  const from = process.env['EMAIL_FROM'];
+  const [key, from] = await Promise.all([
+    getSecret('RESEND_API_KEY'),
+    getSecret('EMAIL_FROM'),
+  ]);
   if (!key || !from) {
     return { status: 'skipped', error: 'Email is not configured (RESEND_API_KEY, EMAIL_FROM).' };
   }

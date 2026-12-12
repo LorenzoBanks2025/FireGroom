@@ -21,6 +21,7 @@ const INDEX_STATEMENTS = [
 const SCHEMA_STATEMENTS = [
   "ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS admin_branding jsonb NOT NULL DEFAULT '{}'::jsonb",
   'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS email_confirmation_sent boolean NOT NULL DEFAULT false',
+  "CREATE TABLE IF NOT EXISTS app_secrets (name text PRIMARY KEY, ciphertext text NOT NULL, updated_at timestamp NOT NULL DEFAULT now())",
 ];
 
 let indexPromise: Promise<void> | null = null;
