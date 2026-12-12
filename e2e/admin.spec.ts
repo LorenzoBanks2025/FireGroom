@@ -82,6 +82,29 @@ test.describe('admin panel', () => {
     await expect(page.getByRole('heading', { name: 'Reviews' }).first()).toBeVisible();
   });
 
+  test('the calendar, promo and photo tabs open', async ({ page }) => {
+    const nav = page.getByRole('navigation', { name: 'Admin Navigation' });
+
+    await nav.getByRole('button', { name: /My Calendar/ }).click();
+    await expect(page.getByRole('heading', { name: /Your own calendar/ })).toBeVisible();
+
+    await nav.getByRole('button', { name: /Promo Codes/ }).first().click();
+    await expect(page.getByRole('heading', { name: 'Promo Codes' })).toBeVisible();
+
+    await nav.getByRole('button', { name: /Before & After Photos/ }).click();
+    await expect(page.getByRole('heading', { name: /Dog photos/ })).toBeVisible();
+  });
+
+  test('the groomers and licence tabs open', async ({ page }) => {
+    const nav = page.getByRole('navigation', { name: 'Admin Navigation' });
+
+    await nav.getByRole('button', { name: /Groomers & Time Off/ }).click();
+    await expect(page.getByRole('heading', { name: /Groomers & time off/ })).toBeVisible();
+
+    await nav.getByRole('button', { name: /^Licence$/ }).click();
+    await expect(page.getByRole('heading', { name: 'Licence' })).toBeVisible();
+  });
+
   test('the alerts and client data tab opens', async ({ page }) => {
     await page
       .getByRole('navigation', { name: 'Admin Navigation' })

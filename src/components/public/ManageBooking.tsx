@@ -47,6 +47,7 @@ export default function ManageBooking({
   const [reason, setReason] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
+  const [photoCount, setPhotoCount] = useState(0);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -71,6 +72,24 @@ export default function ManageBooking({
     loaded.current = true;
     void load();
   }, [load, token]);
+
+  // The photo link shows only when the studio shared at least one photo.
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    fetch(`/api/public/gallery?t=${encodeURIComponent(token)}`, { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { photos?: unknown[] };
+        if (active && Array.isArray(data.photos)) setPhotoCount(data.photos.length);
+      })
+      .catch(() => {
+        // A failed check only hides the link. The visit page still works.
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   async function send(body: Record<string, unknown>) {
     setBusy(true);
@@ -252,6 +271,18 @@ export default function ManageBooking({
             {busy ? 'Cancelling…' : 'Yes, cancel this visit'}
           </button>
         </form>
+      ) : null}
+
+      {photoCount > 0 ? (
+        <p className="text-xs text-slate-500">
+          <a
+            href={`/gallery?t=${encodeURIComponent(token)}`}
+            className="font-semibold text-slate-700 underline"
+          >
+            See your dog photos
+          </a>
+          .
+        </p>
       ) : null}
 
       <p className="border-t border-slate-200 pt-4 text-xs text-slate-500">

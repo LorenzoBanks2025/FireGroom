@@ -625,6 +625,62 @@ Open **Admin → Groomers & Time Off**.
 The public slot list drops any slot that runs into a closed window. A block for
 one groomer only removes that groomer, so the studio can still take the visit.
 
+## Your own calendar
+
+Open **Admin → My Calendar**. The owner keeps a Google or Outlook calendar and
+pastes its private iCal address, so the appointment the owner already wrote
+blocks the same time on the booking page.
+
+1. In Google Calendar open **Other calendars**, then **Settings**, then copy the
+   **Secret address in iCal format**.
+2. In Outlook open **Share**, then **Publish a calendar**, then copy the ICS
+   link.
+3. Paste the address in the admin panel and press **Add calendar**.
+
+The address is a secret. The app keeps it on this server, never shows it in
+full again, and never writes it to the audit log.
+
+- A calendar is read when it is added, when the owner presses **Refresh**, and
+  every 15 minutes by the reminder job.
+- A failed read keeps the last good events. The booking page never opens a slot
+  by mistake.
+- A whole-day event in the calendar closes the whole day.
+- Pause a calendar to stop using it without removing it.
+
+The reader handles single events, whole-day events and cancelled events. A
+repeating event is read at its first start only, and a time with an unknown
+zone id keeps its clock time. Add anything else as time off by hand.
+
+## Promo codes
+
+Open **Admin → Promo Codes** and press **New code**.
+
+A code takes money off a visit. The client types it in the last step of the
+booking flow and sees the new total before paying.
+
+- A **percent** code takes a share. A **fixed amount** code takes a sum.
+- Set a minimum spend, a start date, an end date and a use limit. Zero in the
+  limit means no limit.
+- **New clients only** refuses the code to any email that already has a visit.
+- The code is stored on the booking and the discount shows on the invoice and
+  in the CSV export.
+- A code never takes the total below zero, and a code that runs out during a
+  booking is refused, so a limit can never be overspent.
+- Press **Stop** to end a code. Past bookings keep their discount.
+
+## Before and after photos
+
+Open **Admin → Before & After Photos**.
+
+1. Type or paste a booking code and pick one of its dogs.
+2. Choose **Before** or **After**, add a short note, and choose the image.
+   The limit is the same 4 MB, and the app checks the file is a real image.
+3. Press **Share with client** to show the photo on the client's own page.
+
+A shared photo appears on `/gallery` when the client opens the link from their
+visit page. A photo that is not shared never leaves the server. Deleting a
+photo removes the stored image too.
+
 ## Licence
 
 Open **Admin → Licence**.

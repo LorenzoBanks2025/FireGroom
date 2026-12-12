@@ -28,6 +28,8 @@ booking, an admin panel, a CMS and card payments.
   and a client can ask for an earlier slot.
 - Groomers and time off. A lunch break, a vet run or a holiday comes off the
   public calendar.
+- Your own calendar. Paste the private iCal address of a Google or Outlook
+  calendar and the booking page hides the slots that clash with an event.
 - Resend email and Twilio SMS for confirmations, reminders and password resets.
 - Admin sign-in with a password, optional two-factor codes, recovery codes and
   a password reset.
@@ -35,6 +37,12 @@ booking, an admin panel, a CMS and card payments.
 - An audit log of settings, keys (by name), services and refunds.
 - Owner alerts by email when a payment move or a webhook fails, or when errors
   spike. Client data export and erase for privacy requests.
+- Promo codes: a percent or a fixed sum off a visit, with a minimum spend, a
+  date range, a use limit and a new-clients-only rule.
+- Before and after photos for each dog, shared with the client when the studio
+  chooses.
+- The owner's own Google or Outlook calendar as busy time, through its private
+  iCal address, so a vet run stops the same slot on the booking page.
 - An offline licence key for the install. A bad key only shows a note.
 - An optional Cloudflare Turnstile bot check on the booking form.
 - A health check that names the gateways with keys and the last webhook time.

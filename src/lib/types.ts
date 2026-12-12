@@ -317,6 +317,44 @@ export interface WaitlistEntry {
   createdAt: string;
 }
 
+/** A calendar the owner already keeps, read as a private iCal address. */
+export interface BusyCalendar {
+  id: number;
+  label: string;
+  active: boolean;
+  lastFetchedAt: string | null;
+  lastError: string;
+  eventCount: number;
+}
+
+/** A code that takes money off a visit. */
+export interface PromoCodeItem {
+  id: number;
+  code: string;
+  label: string;
+  kind: 'percent' | 'amount';
+  value: number;
+  minTotalCents: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  maxUses: number;
+  uses: number;
+  audience: 'all' | 'new_clients';
+  active: boolean;
+}
+
+/** A before or after photo for one dog on one visit. */
+export interface BookingPhotoItem {
+  id: number;
+  bookingCode: string;
+  dogName: string;
+  kind: 'before' | 'after';
+  url: string;
+  note: string;
+  shared: boolean;
+  createdAt: string;
+}
+
 /** A groomer. */
 export interface StaffMember {
   id: number;
@@ -450,6 +488,8 @@ export interface BookingRecord {
   cancelledBy: string;
   taxCents: number;
   creditAppliedCents: number;
+  promoCode: string;
+  discountCents: number;
   staffId: number | null;
   noShow: boolean;
   noShowFeeCents: number;

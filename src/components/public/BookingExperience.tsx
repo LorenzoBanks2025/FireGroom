@@ -155,6 +155,16 @@ export default function BookingExperience({
   const [appointmentTime, setAppointmentTime] = useState<string>('');
   const [recurrence, setRecurrence] = useState<RecurrenceCadence>('none');
 
+  // A promo code is checked on the server, so the client sees the real amount.
+  const [promoInput, setPromoInput] = useState('');
+  const [promo, setPromo] = useState<{
+    code: string;
+    label: string;
+    discountCents: number;
+  } | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState('');
+
   // Closing minute for the chosen date, so the UI can dim slots that cannot fit.
   const closingMinute = useMemo(() => {
     const day = new Date(`${appointmentDate}T12:00:00Z`);
@@ -302,10 +312,17 @@ export default function BookingExperience({
   const studioTiming: PaymentTiming | undefined =
     paymentTiming ?? (settings as { paymentTiming?: PaymentTiming }).paymentTiming;
 
+  // A code comes off before tax, so the studio never charges tax on money the
+  // client does not pay. The cap stops a code taking more than the visit costs.
+  const promoDiscountCents = promo
+    ? Math.min(promo.discountCents, totals.finalTotalCents)
+    : 0;
+  const discountedTotalCents = Math.max(0, totals.finalTotalCents - promoDiscountCents);
+
   // Tax comes last, so the client sees the same total the server charges.
   const tax = useMemo(
-    () => computeTax({ totalCents: totals.finalTotalCents, config: taxConfig ?? null }),
-    [totals.finalTotalCents, taxConfig],
+    () => computeTax({ totalCents: discountedTotalCents, config: taxConfig ?? null }),
+    [discountedTotalCents, taxConfig],
   );
   const visitTotalCents = tax.totalCents;
   const money = (cents: number) => formatCurrencyCents(cents, settings.currency);
@@ -321,6 +338,48 @@ export default function BookingExperience({
       currency: settings.currency,
     });
   }, [studioTiming, paymentGateway, depositPercent, visitTotalCents, settings.currency]);
+
+  async function applyPromo() {
+    const code = promoInput.trim();
+    if (!code) {
+      setPromoError('Type a code first.');
+      return;
+    }
+    setPromoBusy(true);
+    setPromoError('');
+    try {
+      const res = await fetch('/api/public/promos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          totalCents: totals.finalTotalCents,
+          email: ownerEmail,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPromo(null);
+        setPromoError(data.error ?? 'That code did not work.');
+        return;
+      }
+      setPromo({
+        code: String(data.code ?? code).toUpperCase(),
+        label: String(data.label ?? ''),
+        discountCents: Number(data.discountCents) || 0,
+      });
+    } catch {
+      setPromoError('Could not check that code. Please try again.');
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  function clearPromo() {
+    setPromo(null);
+    setPromoInput('');
+    setPromoError('');
+  }
 
   function addDog() {
     setDogs((prev) => [
@@ -450,6 +509,7 @@ export default function BookingExperience({
           appointmentTime,
           recurrence,
           paymentGateway,
+          promoCode: promo?.code ?? undefined,
           notes,
           captchaToken: captchaToken || undefined,
           dogs: dogs.map((d) => ({
@@ -1573,6 +1633,64 @@ export default function BookingExperience({
                     </div>
                   </div>
 
+                  <div className="space-y-2">
+                    <p
+                      className="text-xs font-semibold uppercase tracking-[0.14em]"
+                      style={{ color: theme.palette.muted }}
+                    >
+                      Promo code
+                    </p>
+                    {promo ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold" style={{ color: theme.palette.ink }}>
+                          {promo.code} takes {money(promo.discountCents)} off
+                        </p>
+                        <button
+                          type="button"
+                          onClick={clearPromo}
+                          className="text-xs font-semibold hover:underline"
+                          style={{ color: theme.palette.accent }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label="Promo code"
+                          placeholder="Have a code?"
+                          maxLength={24}
+                          value={promoInput}
+                          onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                          className={`px-3 py-2 text-sm uppercase ${theme.geometry.inputClass}`}
+                          style={{
+                            backgroundColor: theme.palette.surface,
+                            borderColor: theme.palette.border,
+                            color: theme.palette.ink,
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void applyPromo()}
+                          disabled={promoBusy}
+                          className="px-3 py-2 text-sm font-semibold border disabled:opacity-50"
+                          style={{
+                            borderColor: theme.palette.border,
+                            color: theme.palette.ink,
+                          }}
+                        >
+                          {promoBusy ? 'Checking...' : 'Apply'}
+                        </button>
+                      </div>
+                    )}
+                    {promoError && (
+                      <p role="alert" className="text-xs font-medium text-red-600">
+                        {promoError}
+                      </p>
+                    )}
+                  </div>
+
                   <div className="space-y-1">
                     <p
                       className="text-xs font-semibold uppercase tracking-[0.14em]"
@@ -1590,6 +1708,17 @@ export default function BookingExperience({
                       </p>
                     )}
                   </div>
+
+                  {promoDiscountCents > 0 && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-semibold" style={{ color: theme.palette.accent }}>
+                        Code {promo?.code}
+                      </span>
+                      <span className="font-semibold tabular-nums" style={{ color: theme.palette.accent }}>
+                        -{money(promoDiscountCents)}
+                      </span>
+                    </div>
+                  )}
 
                   <div
                     className="flex items-center justify-between gap-4 pt-4 border-t"
@@ -1728,6 +1857,13 @@ export default function BookingExperience({
                       <span className="tabular-nums">
                         -{formatCurrencyCents(totals.multiDogDiscountCents, settings.currency)}
                       </span>
+                    </div>
+                  )}
+
+                  {promoDiscountCents > 0 && (
+                    <div className="flex items-center justify-between text-xs font-semibold" style={{ color: theme.palette.accent }}>
+                      <span>Code {promo?.code}</span>
+                      <span className="tabular-nums">-{money(promoDiscountCents)}</span>
                     </div>
                   )}
 

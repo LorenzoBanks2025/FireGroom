@@ -24,6 +24,8 @@ const INDEX_STATEMENTS = [
   'CREATE INDEX IF NOT EXISTS client_sessions_hash_idx ON client_sessions (token_hash)',
   'CREATE INDEX IF NOT EXISTS reviews_published_idx ON reviews (published, submitted_at DESC)',
   'CREATE INDEX IF NOT EXISTS waitlist_status_idx ON waitlist_entries (status, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS booking_photos_code_idx ON booking_photos (booking_code)',
+  'CREATE INDEX IF NOT EXISTS promo_codes_code_idx ON promo_codes (code)',
 ];
 
 /**
@@ -80,6 +82,11 @@ const SCHEMA_STATEMENTS = [
   "CREATE TABLE IF NOT EXISTS staff (id serial PRIMARY KEY, name text NOT NULL, email text NOT NULL DEFAULT '', phone text NOT NULL DEFAULT '', color_hex text NOT NULL DEFAULT '#0f766e', notes text NOT NULL DEFAULT '', commission_percent integer NOT NULL DEFAULT 0, active boolean NOT NULL DEFAULT true, created_at timestamp NOT NULL DEFAULT now())",
   'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS staff_id integer REFERENCES staff(id) ON DELETE SET NULL',
   'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS no_show boolean NOT NULL DEFAULT false',
+  "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS promo_code text NOT NULL DEFAULT ''",
+  'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS discount_cents integer NOT NULL DEFAULT 0',
+  'CREATE TABLE IF NOT EXISTS busy_calendars (id serial PRIMARY KEY, label text NOT NULL DEFAULT \'My calendar\', url text NOT NULL, active boolean NOT NULL DEFAULT true, last_fetched_at timestamp, events jsonb NOT NULL DEFAULT \'[]\'::jsonb, last_error text NOT NULL DEFAULT \'\', created_at timestamp NOT NULL DEFAULT now())',
+  "CREATE TABLE IF NOT EXISTS promo_codes (id serial PRIMARY KEY, code text NOT NULL UNIQUE, label text NOT NULL DEFAULT '', kind text NOT NULL DEFAULT 'percent', value integer NOT NULL DEFAULT 0, min_total_cents integer NOT NULL DEFAULT 0, starts_at timestamp, ends_at timestamp, max_uses integer NOT NULL DEFAULT 0, uses integer NOT NULL DEFAULT 0, audience text NOT NULL DEFAULT 'all', active boolean NOT NULL DEFAULT true, created_at timestamp NOT NULL DEFAULT now())",
+  "CREATE TABLE IF NOT EXISTS booking_photos (id serial PRIMARY KEY, booking_code text NOT NULL, dog_name text NOT NULL DEFAULT '', kind text NOT NULL DEFAULT 'after', url text NOT NULL, note text NOT NULL DEFAULT '', shared boolean NOT NULL DEFAULT false, created_at timestamp NOT NULL DEFAULT now())",
   'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS no_show_at timestamp',
   'ALTER TABLE bookings ADD COLUMN IF NOT EXISTS no_show_fee_cents integer NOT NULL DEFAULT 0',
   'CREATE TABLE IF NOT EXISTS time_off_blocks (id serial PRIMARY KEY, staff_id integer REFERENCES staff(id) ON DELETE CASCADE, date text NOT NULL, start_time text NOT NULL, end_time text NOT NULL, reason text NOT NULL DEFAULT \'\', created_at timestamp NOT NULL DEFAULT now())',

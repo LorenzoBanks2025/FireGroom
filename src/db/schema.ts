@@ -233,6 +233,9 @@ export const bookings = pgTable('bookings', {
   creditAppliedCents: integer('credit_applied_cents').notNull().default(0),
   // The groomer who takes the visit.
   staffId: integer('staff_id').references(() => staff.id, { onDelete: 'set null' }),
+  // A promo code the client used, and the money it took off.
+  promoCode: text('promo_code').notNull().default(''),
+  discountCents: integer('discount_cents').notNull().default(0),
   // The client did not come, or cancelled too late.
   noShow: boolean('no_show').notNull().default(false),
   noShowAt: timestamp('no_show_at'),
@@ -289,6 +292,55 @@ export const adminRecoveryCodes = pgTable('admin_recovery_codes', {
     .notNull(),
   codeHash: text('code_hash').notNull().unique(),
   usedAt: timestamp('used_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/**
+ * A calendar the owner already keeps, for example Google Calendar or Outlook.
+ * The app reads its private iCal address and shuts the slots that clash.
+ */
+export const busyCalendars = pgTable('busy_calendars', {
+  id: serial('id').primaryKey(),
+  label: text('label').notNull().default('My calendar'),
+  // The private iCal address. It is a secret: never show it in public JSON.
+  url: text('url').notNull(),
+  active: boolean('active').notNull().default(true),
+  lastFetchedAt: timestamp('last_fetched_at'),
+  // Events read from the last fetch. Kept, so a network fault does not open slots.
+  events: jsonb('events').notNull().default([]),
+  lastError: text('last_error').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** A code that takes money off a visit, for example FIRST10. */
+export const promoCodes = pgTable('promo_codes', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  label: text('label').notNull().default(''),
+  // 'percent' takes a share, 'amount' takes a fixed sum in cents.
+  kind: text('kind').notNull().default('percent'),
+  value: integer('value').notNull().default(0),
+  minTotalCents: integer('min_total_cents').notNull().default(0),
+  startsAt: timestamp('starts_at'),
+  endsAt: timestamp('ends_at'),
+  maxUses: integer('max_uses').notNull().default(0),
+  uses: integer('uses').notNull().default(0),
+  // 'all' or 'new_clients' (no finished visit yet).
+  audience: text('audience').notNull().default('all'),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+/** A before or after photo for one dog on one visit. */
+export const bookingPhotos = pgTable('booking_photos', {
+  id: serial('id').primaryKey(),
+  bookingCode: text('booking_code').notNull(),
+  dogName: text('dog_name').notNull().default(''),
+  kind: text('kind').notNull().default('after'), // 'before' | 'after'
+  url: text('url').notNull(),
+  note: text('note').notNull().default(''),
+  // True lets the client see it on their own visit page.
+  shared: boolean('shared').notNull().default(false),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 

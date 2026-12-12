@@ -33,6 +33,8 @@ import { newManageToken } from '../../../../src/lib/payments/shared.ts';
 import { buildChargePlan } from '../../../../src/lib/payments/plan.ts';
 import { verifyCaptcha } from '../../../../src/lib/captcha.ts';
 import { computeTax, formatMoney, formatTaxLine } from '../../../../src/lib/tax.ts';
+import { discountFor, normalizePromoCode } from '../../../../src/lib/promo.ts';
+import { claimPromoUse, findPromo, isNewClientEmail } from '../../../../src/lib/promo-store.ts';
 import { getSecret } from '../../../../src/lib/secrets.ts';
 import type {
   BookingDogLineItem,
@@ -163,6 +165,7 @@ export async function POST(req: Request) {
       paymentGateway?: PaymentGatewayId;
       /** Token from the Cloudflare Turnstile widget, when it is switched on. */
       captchaToken?: string;
+      promoCode?: string;
       notes?: string;
       dogs?: Array<{
         name: string;
@@ -256,10 +259,30 @@ export async function POST(req: Request) {
 
     const [settingsRow] = await db.select().from(siteSettings).limit(1);
 
+    // A promo code comes off the visit before tax, so the studio never charges
+    // tax on money the client does not pay. A bad code stops the booking with
+    // a reason, because silently dropping it would mislead the client.
+    let promo: Awaited<ReturnType<typeof findPromo>> = null;
+    let promoDiscountCents = 0;
+    const typedPromo = normalizePromoCode(body.promoCode);
+    if (typedPromo) {
+      promo = await findPromo(typedPromo);
+      const check = discountFor({
+        promo,
+        totalCents: calc.finalTotalCents,
+        isNewClient: await isNewClientEmail(ownerEmail),
+      });
+      if (!check.ok) {
+        return NextResponse.json({ error: check.reason }, { status: 400 });
+      }
+      promoDiscountCents = check.discountCents;
+    }
+    const discountedTotalCents = Math.max(0, calc.finalTotalCents - promoDiscountCents);
+
     // Tax follows one rule: the visit total is always what the client pays.
     // Tax is either a part of that total or an amount added on top of it.
     const taxBreakdown = computeTax({
-      totalCents: calc.finalTotalCents,
+      totalCents: discountedTotalCents,
       config: settingsRow?.taxConfig,
     });
 
@@ -486,6 +509,8 @@ export async function POST(req: Request) {
         paymentStatus: 'pending',
         totalCents: taxBreakdown.totalCents,
         taxCents: taxBreakdown.taxCents,
+        promoCode: promo?.code ?? '',
+        discountCents: promoDiscountCents,
         // The private key for the client cancel or move link.
         manageToken,
         items: lineItems,
@@ -504,6 +529,22 @@ export async function POST(req: Request) {
     }
     if (!createdBooking) {
       throw new Error('Could not allocate a booking code.');
+    }
+
+    // One use per booking. The guarded update makes two clients who press
+    // Confirm at the same moment safe: only the use that fits the limit wins.
+    if (promo) {
+      const claimed = await claimPromoUse(promo.id, promo.maxUses);
+      if (!claimed) {
+        await db
+          .update(bookings)
+          .set({ status: 'cancelled', updatedAt: new Date() })
+          .where(eq(bookings.id, createdBooking.id));
+        return NextResponse.json(
+          { error: 'That code ran out while you were booking. Please try again without it.' },
+          { status: 409 },
+        );
+      }
     }
 
     const manageUrl = `${manageBase}/booking/manage?t=${encodeURIComponent(manageToken)}`;
@@ -670,6 +711,8 @@ export async function POST(req: Request) {
         },
         pricingBreakdown: {
           ...calc,
+          promoCode: promo?.code ?? '',
+          discountCents: promoDiscountCents,
           taxCents: taxBreakdown.taxCents,
           finalTotalCents: taxBreakdown.totalCents,
         },

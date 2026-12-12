@@ -14,6 +14,9 @@ import {
   DatabaseBackup,
   BadgeCheck,
   Bell,
+  CalendarSync,
+  Camera,
+  Tag,
   Scissors,
   Gift,
   Palette,
@@ -54,6 +57,9 @@ import GiftPacksTab from './GiftPacksTab.tsx';
 import ReviewsWaitlistTab from './ReviewsWaitlistTab.tsx';
 import AlertsPrivacyTab from './AlertsPrivacyTab.tsx';
 import StaffTab from './StaffTab.tsx';
+import CalendarSyncTab from './CalendarSyncTab.tsx';
+import PromosTab from './PromosTab.tsx';
+import PhotosTab from './PhotosTab.tsx';
 import LicenceTab from './LicenceTab.tsx';
 import Preloader from '../ui/Preloader.tsx';
 import { THEME_LIST } from '../../lib/themes.ts';
@@ -70,6 +76,9 @@ type AdminTab =
   | 'bookings'
   | 'clients'
   | 'staff'
+  | 'calsync'
+  | 'promos'
+  | 'photos'
   | 'gifts'
   | 'reviews'
   | 'messaging'
@@ -136,6 +145,8 @@ const NAV_GROUPS: Array<{
       { id: 'bookings', label: 'Today & Calendar', icon: Calendar },
       { id: 'clients', label: 'Clients & Dogs', icon: Users },
       { id: 'staff', label: 'Groomers & Time Off', icon: Scissors },
+      { id: 'calsync', label: 'My Calendar', icon: CalendarSync },
+      { id: 'photos', label: 'Before & After Photos', icon: Camera },
       { id: 'gifts', label: 'Gift Cards & Credit', icon: Gift },
       { id: 'reviews', label: 'Reviews & Waitlist', icon: Star },
       { id: 'messaging', label: 'SMS, Email & Sync', icon: Mail },
@@ -156,6 +167,7 @@ const NAV_GROUPS: Array<{
     heading: 'Revenue & Studio',
     items: [
       { id: 'revenue', label: 'Revenue & PDF Reports', icon: TrendingUp },
+      { id: 'promos', label: 'Promo Codes', icon: Tag },
       { id: 'services', label: 'Services & Hours', icon: Sliders },
       { id: 'business', label: 'Logo & Business Info', icon: Settings },
       { id: 'branding', label: 'Admin Panel Branding', icon: Sparkles },
@@ -440,6 +452,36 @@ export default function AdminWorkspace({
 
           {activeTab === 'licence' && (
             <LicenceTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'calsync' && (
+            <CalendarSyncTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'promos' && (
+            <PromosTab
+              settings={data.settings}
+              bearerToken={bearerToken}
+              onSettingsUpdated={(next) =>
+                setData((prev) => (prev ? { ...prev, settings: next } : prev))
+              }
+            />
+          )}
+
+          {activeTab === 'photos' && (
+            <PhotosTab
               settings={data.settings}
               bearerToken={bearerToken}
               onSettingsUpdated={(next) =>

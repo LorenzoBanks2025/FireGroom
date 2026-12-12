@@ -11,6 +11,8 @@ import type { OperatingDay } from '../../../../src/lib/types.ts';
 import { clientKey, rateLimit } from '../../../../src/lib/rate-limit.ts';
 import { countWaitingForDate } from '../../../../src/lib/waitlist.ts';
 import { staffForSlot, studioIsShut } from '../../../../src/lib/staff.ts';
+import { slotClashesBusy } from '../../../../src/lib/busy-calendar.ts';
+import { allBusyEvents } from '../../../../src/lib/busy-calendar-sync.ts';
 import type { StaffMember } from '../../../../src/lib/types.ts';
 
 export const dynamic = 'force-dynamic';
@@ -50,9 +52,11 @@ export async function GET(req: Request) {
       );
 
     // Time the studio or one groomer is shut: lunch, a vet run, a holiday.
-    const [dayBlocks, activeStaffRows] = await Promise.all([
+    // The owner's own calendar counts as shut time too.
+    const [dayBlocks, activeStaffRows, busyEvents] = await Promise.all([
       db.select().from(timeOffBlocks).where(eq(timeOffBlocks.date, dateParam)),
       db.select().from(staff).where(eq(staff.active, true)).orderBy(asc(staff.name)),
+      allBusyEvents(),
     ]);
     const activeStaff = activeStaffRows as unknown as StaffMember[];
 
@@ -83,6 +87,13 @@ export async function GET(req: Request) {
             durationMinutes: settings.slotIntervalMinutes,
             blocks: dayBlocks,
             activeStaff,
+          }) &&
+          // A visit that runs into the owner's own calendar stays closed.
+          !slotClashesBusy({
+            date: dateParam,
+            time: slot.time,
+            durationMinutes: settings.slotIntervalMinutes,
+            events: busyEvents,
           }),
       )
       .map((slot) => {

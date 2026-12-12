@@ -73,6 +73,8 @@ export async function GET(req: Request) {
         amountAuthorizedCents: booking.amountAuthorizedCents,
         creditAppliedCents: booking.creditAppliedCents,
         taxCents: booking.taxCents,
+        promoCode: booking.promoCode,
+        discountCents: booking.discountCents,
         paymentStatus: booking.paymentStatus,
         hoursUntilStart: Math.round(hoursLeft * 10) / 10,
         windowHours,
